@@ -197,9 +197,16 @@ pub async fn copy_sqlite_database(
 }
 
 /// Names of the dated backups in `dir`, oldest first.
+///
+/// Never on the main thread (a command that is not `async` runs there):
+/// reading Downloads for the first time makes macOS ask the person for
+/// permission, and the window cannot show or answer that while the main
+/// thread waits for the folder to be read.
 #[tauri::command]
-pub fn list_dated_backups(dir: String) -> Result<Vec<String>, String> {
-    dated_backups(existing_folder(&dir)?)
+pub async fn list_dated_backups(dir: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || dated_backups(existing_folder(&dir)?))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]

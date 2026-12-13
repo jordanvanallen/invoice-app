@@ -469,10 +469,21 @@ pub async fn begin_restore_at_startup<R: Runtime>(
     })
 }
 
+/// Run file work that may wait (see `Disk`) off the main thread, where a
+/// command that is not `async` would run and freeze the window meanwhile.
+async fn off_the_main_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 /// The restored database is good: make the restore permanent.
 #[tauri::command]
-pub fn confirm_restore<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    confirm(&Disk::PATIENT, &data_dir(&app)?)
+pub async fn confirm_restore<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    off_the_main_thread(move || confirm(&Disk::PATIENT, &dir)).await
 }
 
 /// The restored database cannot be used: put the previous data back. Returns
@@ -483,13 +494,15 @@ pub async fn reject_restore<R: Runtime>(
     db_instances: State<'_, DbInstances>,
 ) -> Result<bool, String> {
     close_live_database(&db_instances).await;
-    reject(&Disk::PATIENT, &data_dir(&app)?)
+    let dir = data_dir(&app)?;
+    off_the_main_thread(move || reject(&Disk::PATIENT, &dir)).await
 }
 
 /// Withdraw a staged restore, for when the app could not restart to apply it.
 #[tauri::command]
-pub fn cancel_staged_restore<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    cancel_staged(&Disk { attempts: 8 }, &data_dir(&app)?)
+pub async fn cancel_staged_restore<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    off_the_main_thread(move || cancel_staged(&Disk { attempts: 8 }, &dir)).await
 }
 
 #[cfg(test)]
