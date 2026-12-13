@@ -15,7 +15,7 @@
 
 /** What the native side found and did at startup. */
 export interface StartupRestore {
-  outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned';
+  outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned' | 'recovered';
   /** Why the restore was abandoned. */
   reason: string | null;
 }
@@ -43,8 +43,8 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
     restore = await steps.begin();
   } catch (error) {
     throw new Error(
-      `The restore could not be finished (${reasonOf(error)}). Your data has not been lost. `
-      + 'Close the app and open it again.',
+      `The app could not check whether a restore is waiting (${reasonOf(error)}), so it has not opened your data. `
+      + 'Nothing has been deleted. Close the app and open it again.',
     );
   }
   if (restore.outcome === 'rolledBack') {
@@ -53,6 +53,12 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
     steps.notify(
       `Nothing was restored, because your current data could not be set aside first (${restore.reason ?? 'unknown'}). `
       + 'Your data is as it was.',
+    );
+  }
+  if (restore.outcome === 'recovered') {
+    steps.notify(
+      'The app\'s data file was missing. The copy kept from before your last restore has been put back; '
+      + 'anything entered since that restore is not in it. If you have a newer backup, restore it from Settings → Backups.',
     );
   }
   if (restore.outcome !== 'applied') return steps.open();
@@ -67,7 +73,7 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
     } catch (rollbackError) {
       throw new Error(
         `The backup could not be opened (${reasonOf(error)}), and your previous data could not be put back yet `
-        + `(${reasonOf(rollbackError)}). It has not been lost. Close the app and open it again.`,
+        + `(${reasonOf(rollbackError)}). Nothing has been deleted. Close the app and open it again.`,
       );
     }
     steps.notify(

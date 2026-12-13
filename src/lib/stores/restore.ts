@@ -1,5 +1,5 @@
 import { createTauriDb } from '../db/tauri-adapter';
-import { copyLiveDatabase } from '../db';
+import { copyLiveDatabase, restoreWaiting } from '../db';
 import { validateBackup, type BackupCheck } from '../db/restore';
 import { invoke } from '@tauri-apps/api/core';
 import { CANDIDATE_FILE, appDataStagingFiles, stagePendingRestore } from '../db/restore-swap';
@@ -133,6 +133,8 @@ export function commitRestore(backup: CheckedBackup, options: { withoutSafetyCop
       try {
         await invoke('cancel_staged_restore');
       } catch {
+        // Blocks the whole app, not just this page: see the app shell.
+        restoreWaiting.set(errorMessage(error));
         throw new RestoreWaitingError(errorMessage(error));
       }
       throw new Error(`The app could not restart to finish the restore, so nothing was changed: ${errorMessage(error)}`);

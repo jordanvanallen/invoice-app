@@ -40,15 +40,27 @@ fn matches_pattern(name: &str, pattern: &str) -> bool {
             })
 }
 
-/// A dated backup's name, with a month and day that can exist.
+/// A dated backup's name, with a date that exists in the calendar.
 fn is_dated_backup(name: &str) -> bool {
     if !matches_pattern(name, DATED_BACKUP) {
         return false;
     }
     let number = |from: usize, to: usize| name[from..to].parse::<u32>().unwrap_or(0);
     let start = "invoice-backup-".len();
-    (1..=12).contains(&number(start + 5, start + 7))
-        && (1..=31).contains(&number(start + 8, start + 10))
+    let (year, month, day) = (
+        number(start, start + 4),
+        number(start + 5, start + 7),
+        number(start + 8, start + 10),
+    );
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days_in_month).contains(&day)
 }
 
 fn existing_folder(dir: &str) -> Result<&Path, String> {
@@ -77,22 +89,35 @@ fn dated_backups(dir: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-/// Claim a name for a safety copy that no file has yet, creating it empty so
-/// that nothing else can take it, and return the name. The finished copy is
-/// then moved over that empty file, never over anyone's data.
-fn claim_safety_copy_name(dir: &Path, file_name: &str) -> Result<String, String> {
+/// Put the finished safety copy at `partial` under a name no file has yet,
+/// and return that name. It never replaces a file: if `file_name` is taken it
+/// tries `…-2.db`, `…-3.db` and so on.
+///
+/// A hard link gives the copy its name in one step, complete or not at all.
+/// Where the drive has no hard links (exFAT, FAT), the name is claimed with an
+/// empty file first and the copy moved over that.
+fn publish_safety_copy(dir: &Path, partial: &Path, file_name: &str) -> Result<String, String> {
     let stem = file_name.trim_end_matches(".db");
     for attempt in 1..=SAFETY_COPY_NAMES {
         let name = match attempt {
             1 => file_name.to_string(),
             _ => format!("{stem}-{attempt}.db"),
         };
+        let destination = dir.join(&name);
+        match fs::hard_link(partial, &destination) {
+            Ok(()) => {
+                let _ = fs::remove_file(partial);
+                return Ok(name);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {} // no hard links here: claim the name instead
+        }
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(dir.join(&name))
+            .open(&destination)
         {
-            Ok(_) => return Ok(name),
+            Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
                 return Err(format!(
@@ -101,6 +126,13 @@ fn claim_safety_copy_name(dir: &Path, file_name: &str) -> Result<String, String>
                 ))
             }
         }
+        return match fs::rename(partial, &destination) {
+            Ok(()) => Ok(name),
+            Err(error) => {
+                let _ = fs::remove_file(&destination); // the empty file that claimed the name
+                Err(format!("Could not put the finished copy in place: {error}"))
+            }
+        };
     }
     Err(format!(
         "Too many copies named like {file_name} already exist."
@@ -142,24 +174,20 @@ async fn copy_database(
         let _ = fs::remove_file(&partial);
         return Err(error.to_string());
     }
-    let final_name = match safety_copy {
-        true => match claim_safety_copy_name(dir, file_name) {
-            Ok(name) => name,
-            Err(error) => {
-                let _ = fs::remove_file(&partial);
-                return Err(error);
-            }
-        },
-        false => file_name.to_string(),
+    let published = match safety_copy {
+        true => publish_safety_copy(dir, &partial, file_name),
+        false => fs::rename(&partial, dir.join(file_name))
+            .map(|()| file_name.to_string())
+            .map_err(|error| format!("Could not put the finished copy in place: {error}")),
+    };
+    let final_name = match published {
+        Ok(name) => name,
+        Err(error) => {
+            let _ = fs::remove_file(&partial);
+            return Err(error);
+        }
     };
     let destination = dir.join(&final_name);
-    if let Err(error) = fs::rename(&partial, &destination) {
-        let _ = fs::remove_file(&partial);
-        if safety_copy {
-            let _ = fs::remove_file(&destination); // the empty file that claimed the name
-        }
-        return Err(format!("Could not put the finished copy in place: {error}"));
-    }
     if let Some(keep) = keep_dated {
         // Best effort: the new backup is already safely in place. It is kept
         // whatever its date, so a clock that was set back cannot remove it.
@@ -291,6 +319,7 @@ mod tests {
     #[test]
     fn only_the_apps_own_backup_names_are_accepted() {
         assert!(is_dated_backup(TODAY));
+        assert!(is_dated_backup("invoice-backup-2028-02-29.db")); // a leap year
         assert!(matches_pattern(
             "invoice-before-restore-2026-12-13-141502.db",
             SAFETY_COPY
@@ -305,6 +334,9 @@ mod tests {
             "invoice-backup-2026-00-10.db",
             "invoice-backup-2026-12-32.db",
             "invoice-backup-2026-12-00.db",
+            "invoice-backup-2026-02-30.db",
+            "invoice-backup-2026-02-29.db",
+            "invoice-backup-2026-04-31.db",
             "invoice-before-restore.db",
         ] {
             assert!(!is_dated_backup(name), "{name}");

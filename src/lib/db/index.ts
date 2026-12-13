@@ -16,6 +16,13 @@ let dbPromise: Promise<Db> | null = null;
  */
 export const restoreNotice = writable('');
 
+/**
+ * Set when a restore is staged but the app could not restart itself to apply
+ * it, nor withdraw it. The app shell then shows only this, so that nothing is
+ * entered into books the next start will replace.
+ */
+export const restoreWaiting = writable('');
+
 /** Open the live database, bring it up to the current schema, and check it. */
 async function openChecked(): Promise<Db & { close(): Promise<void> }> {
   const db = await createTauriDb(LIVE_DB);

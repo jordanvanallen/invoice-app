@@ -24,6 +24,7 @@ pub fn run() {
 
     builder
         .manage(backup::CopyLock::default())
+        .manage(restore::RestoreLock::default())
         .invoke_handler(tauri::generate_handler![
             greet,
             database::execute_sqlite_transaction,

@@ -51,7 +51,7 @@ describe('opening the database at startup', () => {
 
   test('when the files cannot be settled, nothing is opened', async () => {
     const app = startup({ beginFails: true });
-    await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/has not been lost\. Close the app and open it again/);
+    await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/has not opened your data\. Nothing has been deleted\. Close the app and open it again/);
     expect(app.calls).toEqual(['begin']);
   });
 
@@ -86,7 +86,7 @@ describe('opening the database at startup', () => {
 
   test('when the previous data cannot be put back yet, nothing is opened', async () => {
     const app = startup({ outcome: 'applied', opens: [false, true], rejectFails: true });
-    await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/could not be put back yet \(file busy\)\. It has not been lost/);
+    await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/could not be put back yet \(file busy\)\. Nothing has been deleted/);
     expect(app.calls).toEqual(['begin', 'open', 'reject']);
     expect(app.openDatabases()).toBe(0);
   });
@@ -96,6 +96,11 @@ describe('opening the database at startup', () => {
     await openAfterStartupRestore(rolledBack.steps);
     expect(rolledBack.calls).toEqual(['begin', 'open']);
     expect(rolledBack.notices).toEqual(['The backup could not be used, so nothing was restored. Your data is as it was.']);
+
+    const recovered = startup({ outcome: 'recovered' });
+    await openAfterStartupRestore(recovered.steps);
+    expect(recovered.calls).toEqual(['begin', 'open']);
+    expect(recovered.notices[0]).toContain('The copy kept from before your last restore has been put back');
 
     const abandoned = startup({ outcome: 'abandoned' });
     await openAfterStartupRestore(abandoned.steps);

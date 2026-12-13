@@ -4,7 +4,7 @@
   import '@fontsource/inter/700.css';
   import '@fontsource/inter/800.css';
   import '../app.css';
-  import { getDb, restoreNotice } from '$lib/db';
+  import { getDb, restoreNotice, restoreWaiting } from '$lib/db';
   import AppShell from '$lib/components/AppShell.svelte';
   import GlobalToast from '$lib/components/GlobalToast.svelte';
   import UpdatePrompt from '$lib/components/UpdatePrompt.svelte';
@@ -25,6 +25,20 @@
   const isSetup = $derived($page.url.pathname === '/setup');
 </script>
 
+{#if $restoreWaiting}
+  <!-- Instead of the app, not over it: a restore is staged and will replace the data at the
+       next start, so nothing more may be entered until the app has been closed and reopened. -->
+  <div style="display:grid;place-items:center;min-height:100vh;padding:var(--sp-8);text-align:center" role="alert">
+    <div style="max-width:560px">
+      <h1>Close the app and open it again to finish the restore</h1>
+      <p style="color:var(--red-600)">⚠ The app could not restart itself: {$restoreWaiting}</p>
+      <p style="color:var(--text-secondary)">
+        Your backup is ready and should replace the data in the app the next time it starts.
+        If the app then still shows your old data, restore the backup again from Settings → Backups.
+      </p>
+    </div>
+  </div>
+{:else}
 {#await ready}
   <div style="display:grid;place-items:center;min-height:100vh;color:var(--text-secondary)">
     Starting up…
@@ -39,10 +53,11 @@
   <div style="display:grid;place-items:center;min-height:100vh;padding:var(--sp-8);text-align:center">
     <div>
       <h1 style="color:var(--red-600)">Couldn't open your data</h1>
-      <p style="color:var(--text-secondary)">{err.message}</p>
+      <p style="color:var(--text-secondary)">{err instanceof Error ? err.message : String(err)}</p>
     </div>
   </div>
 {/await}
+{/if}
 
 {#if $restoreNotice}
   <div class="restore-notice" role="alertdialog" aria-modal="false" aria-label="Restore result">

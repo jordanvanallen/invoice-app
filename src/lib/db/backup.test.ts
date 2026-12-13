@@ -75,6 +75,9 @@ describe('closing a database', () => {
     expect(restore).toContain('return { check, backup: check.ok ? { bytes } : null };');
     expect(restore).toContain("await invoke('cancel_staged_restore');");
     expect(restore).toContain('throw new RestoreWaitingError(errorMessage(error));');
+    // And the whole app stops taking input, not only the Backups page.
+    expect(restore).toContain('restoreWaiting.set(errorMessage(error));');
+    expect(source('../../routes/+layout.svelte')).toContain('{#if $restoreWaiting}');
     expect(source('../components/RestoreBackup.svelte')).toContain("e instanceof RestoreWaitingError ? 'waiting'");
     expect(source('../components/RestoreBackup.svelte')).toContain('await commitRestore(checked, { withoutSafetyCopy });');
   });
