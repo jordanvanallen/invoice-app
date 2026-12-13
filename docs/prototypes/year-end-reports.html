@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Year-end report prototypes</title>
+<style>
+  /* Prototype chrome uses the host theme; the mock screens carry the app's own light palette. */
+  .proto { font-size: 15px; line-height: 1.45; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 10px; }
+  .tabs button {
+    font: inherit; font-weight: 600; cursor: pointer; padding: 8px 14px;
+    border: 1px solid var(--border); border-radius: 999px;
+    background: transparent; color: var(--foreground);
+  }
+  .tabs button[aria-selected="true"] { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+  .lede { margin: 0 0 12px; color: var(--muted-foreground, var(--foreground)); opacity: .85; }
+  .proto section[hidden] { display: none; }
+
+  .app {
+    --a-canvas:#F7F6F3; --a-surface:#FFFFFF; --a-sunken:#EFEDE8;
+    --a-text:#1C2826; --a-text2:#5A6663; --a-muted:#8A938F;
+    --a-border:#E2DFD8; --a-border-strong:#C9C5BC;
+    --a-accent:#0E7C7B; --a-accent-strong:#0A5F5E; --a-tint:#E6F2F1;
+    --a-amber:#B7791F; --a-amber50:#FBF3E2; --a-red:#C0392B;
+    background: var(--a-canvas); color: var(--a-text);
+    padding: 16px; border-radius: var(--radius, 10px);
+    font-family: Inter, -apple-system, 'Segoe UI', system-ui, sans-serif;
+  }
+  .app * { box-sizing: border-box; }
+  .app h1 { margin: 0; font-size: 22px; }
+  .app h2 { margin: 0; font-size: 17px; font-weight: 600; }
+  .app .sub { margin: 2px 0 14px; color: var(--a-text2); }
+  .tnum { font-variant-numeric: tabular-nums; }
+  .card { background: var(--a-surface); border: 1px solid var(--a-border); border-radius: 14px; box-shadow: 0 1px 2px rgba(28,40,38,.04), 0 2px 8px rgba(28,40,38,.06); overflow: hidden; margin-bottom: 14px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--a-border); background: var(--a-tint); }
+  .card-head.plain { background: var(--a-sunken); }
+  .card-head .meta { color: var(--a-text2); font-weight: 600; font-size: 14px; }
+  .card-body { padding: 12px 14px; }
+  .hint { margin: 0 0 12px; padding: 10px 12px; background: var(--a-tint); color: var(--a-text2); border-radius: 10px; font-size: 14px; }
+  .warnbox { margin: 0 0 12px; padding: 10px 12px; background: var(--a-amber50); color: #7a4f10; border: 1px solid #ecd9ad; border-radius: 10px; font-size: 14px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .btn { min-height: 40px; padding: 0 12px; border: 1px solid var(--a-border-strong); border-radius: 8px; background: var(--a-surface); color: var(--a-accent-strong); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: var(--a-tint); }
+  .btn.primary { background: var(--a-accent); border-color: var(--a-accent); color: #fff; }
+  .btn.primary:hover { background: var(--a-accent-strong); }
+  .btn.small { min-height: 34px; }
+  .app input, .app select { font: inherit; color: var(--a-text); min-height: 40px; padding: 0 10px; border: 1px solid var(--a-border-strong); border-radius: 8px; background: var(--a-surface); width: 100%; }
+  .app input.bad { border-color: var(--a-red); }
+  .app input:focus-visible, .app select:focus-visible, .app button:focus-visible { outline: 3px solid var(--a-accent); outline-offset: 2px; }
+  .money { display: flex; align-items: center; border: 1px solid var(--a-border-strong); border-radius: 8px; background: var(--a-surface); padding-left: 10px; color: var(--a-text2); }
+  .money input { border: 0; outline: 0; padding-left: 6px; text-align: right; }
+  .money.bad { border-color: var(--a-red); }
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; background: var(--a-amber50); color: var(--a-amber); font-size: 12px; font-weight: 700; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; background: var(--a-sunken); color: var(--a-text2); font-size: 13px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  .yearbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 14px; border: 1px solid var(--a-border); border-radius: 12px; background: var(--a-surface); margin-bottom: 14px; }
+  .yearbar b.yr { font-size: 18px; }
+  .strip { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 14px; padding: 10px 14px; background: var(--a-tint); border: 1px solid var(--a-border); border-radius: 12px; color: var(--a-text2); }
+  .strip strong { color: var(--a-accent-strong); }
+  .strip b { color: var(--a-text); }
+
+  /* Earlier invoices grid */
+  .egrid { width: 100%; border-collapse: collapse; }
+  .egrid th { text-align: left; font-size: 13px; color: var(--a-text2); font-weight: 700; padding: 0 8px 6px; }
+  .egrid td { padding: 5px 8px; border-top: 1px solid var(--a-border); vertical-align: middle; }
+  .egrid th.r, .egrid td.r { text-align: right; }
+  .egrid td.num { font-weight: 700; color: var(--a-accent-strong); white-space: nowrap; width: 92px; }
+  .egrid td.calc { color: var(--a-text2); width: 104px; white-space: nowrap; }
+  .egrid td.calc.tot { color: var(--a-text); font-weight: 700; }
+  .egrid tfoot td { border-top: 2px solid var(--a-border-strong); font-weight: 700; padding-top: 9px; }
+  .egrid .d { width: 150px; } .egrid .s { width: 150px; }
+  .cardfoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--a-border); background: var(--a-surface); }
+  .muted { color: var(--a-text2); font-size: 14px; }
+
+  .hrow { display: grid; grid-template-columns: 92px 96px 1fr 104px auto; align-items: center; gap: 10px; min-height: 52px; padding: 6px 4px; border-bottom: 1px solid var(--a-border); }
+  .hrow .n { color: var(--a-accent-strong); font-weight: 700; }
+  .hrow .dt { color: var(--a-text2); font-size: 14px; }
+  .hrow .amt { text-align: right; font-weight: 700; }
+  .hrow .acts { display: flex; gap: 6px; }
+
+  /* Expense editor rows */
+  .xrow input[type="date"] { padding: 0 6px; }
+  .xrow { display: grid; grid-template-columns: 140px 164px 1fr 112px 36px; gap: 8px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--a-border); }
+  .xrow.head { color: var(--a-text2); font-size: 13px; font-weight: 700; padding-top: 6px; padding-bottom: 6px; }
+  .xrow .x { width: 36px; height: 40px; border: 1px solid var(--a-border); border-radius: 8px; background: var(--a-surface); color: var(--a-muted); cursor: pointer; }
+  .xrow .warn { grid-column: 1 / -1; color: var(--a-amber); font-size: 13px; }
+  .xrow select.empty { color: var(--a-muted); border-color: var(--a-amber); border-left-width: 3px; }
+  .addrow { width: 100%; min-height: 44px; border: 0; background: var(--a-surface); color: var(--a-accent-strong); font: inherit; font-weight: 600; cursor: pointer; }
+  .typecols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .typecols h3 { margin: 0 0 6px; font-size: 14px; color: var(--a-text2); }
+
+  /* Breakdown table */
+  .seg { display: inline-flex; border: 1px solid var(--a-border-strong); border-radius: 8px; overflow: hidden; }
+  .seg button { font: inherit; font-size: 14px; font-weight: 600; min-height: 36px; padding: 0 12px; border: 0; border-right: 1px solid var(--a-border-strong); background: var(--a-surface); color: var(--a-accent-strong); cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--a-accent); color: #fff; }
+  .btable { width: 100%; border-collapse: collapse; }
+  .btable td { padding: 7px 14px; border-top: 1px solid var(--a-border); }
+  .btable td.r { text-align: right; white-space: nowrap; }
+  .btable tr.sec td { background: var(--a-sunken); font-weight: 700; border-top: 1px solid var(--a-border-strong); }
+  .btable tr.type td:first-child { padding-left: 28px; }
+  .btable tr.typehead td { font-weight: 700; padding-left: 28px; }
+  .btable tr.item td { color: var(--a-text2); font-size: 14px; }
+  .btable tr.item td:first-child { padding-left: 44px; }
+  .btable tr.grand td { font-weight: 700; font-size: 17px; border-top: 2px solid var(--a-border-strong); color: var(--a-accent-strong); }
+  .btable .cnt { color: var(--a-muted); font-size: 13px; font-weight: 400; }
+  .bar { display: inline-block; height: 8px; border-radius: 4px; background: var(--a-accent); opacity: .55; vertical-align: middle; margin-right: 10px; }
+  .notype { color: var(--a-amber); }
+
+  /* Year-end controls + paper */
+  .controls { display: grid; grid-template-columns: 1fr auto; gap: 10px 16px; align-items: start; }
+  .controls .opts { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .controls label.ck { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--a-text); cursor: pointer; }
+  .controls label.ck input { width: 18px; min-height: 18px; height: 18px; padding: 0; accent-color: #0E7C7B; }
+  .controls .row1 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .controls select { width: auto; }
+  .stage { background: #DAD7D0; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .paper { background: #fff; color: #1C2826; padding: 34px 38px 30px; font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0,0,0,.18); position: relative; min-height: 420px; }
+  .paper .pg { position: absolute; right: 38px; bottom: 12px; color: #8A938F; font-size: 10px; }
+  .paper .title { font-size: 24px; font-weight: 700; color: #0E7C7B; line-height: 1.15; }
+  .paper .by { color: #5A6663; margin-top: 2px; }
+  .paper .rng { color: #5A6663; font-size: 11px; margin: 2px 0 12px; }
+  .paper h4 { margin: 16px 0 4px; font-size: 13.5px; color: #0E7C7B; }
+  .paper table { width: 100%; border-collapse: collapse; }
+  .paper td, .paper th { padding: 4px 4px; border-bottom: 1px solid #DCDAD4; text-align: left; }
+  .paper th { font-size: 9.5px; color: #0E7C7B; font-weight: 700; border-bottom: 1px solid #1C2826; }
+  .paper .r { text-align: right; white-space: nowrap; }
+  .paper .b td { font-weight: 700; }
+  .paper .ind td:first-child { padding-left: 18px; color: #3d4a47; }
+  .paper .grp td { font-weight: 700; background: #F3F1EC; }
+  .paper .sub2 td { font-weight: 700; border-bottom: 1px solid #1C2826; }
+  .paper .foot { color: #5A6663; font-size: 10.5px; margin-top: 8px; }
+  .paper .bottom { margin-top: 16px; border: 1.5px solid #0E7C7B; padding: 8px 10px; }
+  .paper .bottom td { border: 0; padding: 2px 0; }
+  .paper .bottom .b td { font-size: 13.5px; color: #0E7C7B; border-top: 1px solid #0E7C7B; padding-top: 5px; }
+  .said { font-size: 13px; color: var(--a-text2); min-height: 18px; margin: 8px 0 0; }
+
+  @media (max-width: 560px) {
+    .hrow { grid-template-columns: 80px 1fr 96px; }
+    .hrow .dt { display: none; }
+    .hrow .acts { grid-column: 1 / -1; }
+    .xrow { grid-template-columns: 1fr 1fr; }
+    .xrow.head { display: none; }
+    .typecols, .controls { grid-template-columns: 1fr; }
+    .egrid .d { display: none; }
+    .paper { padding: 20px 16px 26px; }
+  }
+</style>
+</head>
+<body>
+<div class="proto">
+  <div class="tabs" role="tablist" aria-label="Prototype screens">
+    <button role="tab" data-tab="earlier" aria-selected="true">1 · Earlier invoices</button>
+    <button role="tab" data-tab="types" aria-selected="false">2 · Expense types</button>
+    <button role="tab" data-tab="breakdown" aria-selected="false">3 · Expense breakdown</button>
+    <button role="tab" data-tab="yearend" aria-selected="false">4 · Year-end report</button>
+  </div>
+  <p class="lede" id="lede"></p>
+
+  <!-- 1 · Earlier invoices -->
+  <section id="tab-earlier">
+    <div class="app">
+      <h1>Invoice History</h1>
+      <p class="sub">Finalized invoices, kept separately from expense reports.</p>
+      <div class="yearbar">
+        <b class="yr">▾ 2026</b>
+        <span class="chips" id="e-chips"></span>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Earlier invoices for 2026</h2>
+          <span class="meta" id="e-meta"></span>
+        </div>
+        <div class="card-body">
+          <p class="hint">Your first invoice made in this app for 2026 is <b>#10</b>, so the invoices before it are <b>#1 to #9</b>. Type each one's amount before tax. The HST and total are worked out for you.</p>
+          <table class="egrid">
+            <thead><tr>
+              <th>Invoice #</th><th class="d">Date (optional)</th><th class="s">Amount before tax</th>
+              <th class="r">HST 13%</th><th class="r">Total</th>
+            </tr></thead>
+            <tbody id="e-body"></tbody>
+            <tfoot><tr>
+              <td colspan="2" id="e-foot-label"></td><td class="r tnum" id="e-foot-sub"></td>
+              <td class="r tnum" id="e-foot-tax"></td><td class="r tnum" id="e-foot-tot"></td>
+            </tr></tfoot>
+          </table>
+        </div>
+        <div class="cardfoot">
+          <span class="muted" id="e-missing"></span>
+          <button class="btn primary">Save earlier invoices</button>
+        </div>
+      </div>
+
+      <h2 style="margin:4px 0 6px">How they look in the list</h2>
+      <div id="e-list"></div>
+    </div>
+  </section>
+
+  <!-- 2 · Expense types -->
+  <section id="tab-types" hidden>
+    <div class="app">
+      <h1>New Expense Report</h1>
+      <p class="sub">Same two sections as today. Each row gains a <b>Type</b>.</p>
+
+      <div class="card">
+        <div class="card-head"><h2>Vehicle expenses</h2><span class="meta tnum">3 rows · $1,281.10</span></div>
+        <div class="xrow head"><span>Date</span><span>Type</span><span>Description</span><span>Amount</span><span></span></div>
+        <div id="x-vehicle"></div>
+        <button class="addrow">+ Add vehicle expense</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head plain"><h2>General/Admin expenses</h2><span class="meta tnum">2 rows · $103.46</span></div>
+        <div class="xrow head"><span>Date</span><span>Type</span><span>Description</span><span>Amount</span><span></span></div>
+        <div id="x-general"></div>
+        <button class="addrow">+ Add general/admin expense</button>
+      </div>
+
+      <div class="card">
+        <div class="card-head plain"><h2>Lists → Expense types</h2><span class="meta">Edit like Clients and Locations</span></div>
+        <div class="card-body typecols">
+          <div><h3>Vehicle</h3><div class="chips" id="t-vehicle"></div></div>
+          <div><h3>General/Admin</h3><div class="chips" id="t-general"></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 · Expense breakdown -->
+  <section id="tab-breakdown" hidden>
+    <div class="app">
+      <h1>Expense History</h1>
+      <p class="sub">Finalized expense reports.</p>
+      <div class="strip" id="b-strip"></div>
+      <div class="warnbox" id="b-warn"></div>
+      <div class="card">
+        <div class="card-head plain">
+          <h2>2026 breakdown</h2>
+          <span class="seg" role="group" aria-label="Level of detail">
+            <button data-level="sections" aria-pressed="false">Sections</button>
+            <button data-level="types" aria-pressed="true">Types</button>
+            <button data-level="items" aria-pressed="false">Every item</button>
+          </span>
+        </div>
+        <table class="btable" id="b-table"></table>
+        <div class="cardfoot">
+          <span class="muted">The PDF prints exactly the level shown here.</span>
+          <span style="display:flex;gap:8px"><button class="btn">Print</button><button class="btn primary">Download PDF</button></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 · Year-end report -->
+  <section id="tab-yearend" hidden>
+    <div class="app">
+      <h1>Year-End Report</h1>
+      <p class="sub">One document for your accountant: all invoices and all expenses.</p>
+      <div class="card">
+        <div class="card-body controls">
+          <div>
+            <div class="row1">
+              <label class="muted" for="y-year">Year</label>
+              <select id="y-year"><option>2026</option><option>2025</option></select>
+              <button class="btn small" id="y-short">Summary only</button>
+              <button class="btn small" id="y-full">Full detail</button>
+            </div>
+            <div class="opts">
+              <label class="ck"><input type="checkbox" id="o-inv" checked> List every invoice</label>
+              <label class="ck"><input type="checkbox" id="o-client" checked> Income by client</label>
+              <label class="ck"><input type="checkbox" id="o-items" checked> List every expense</label>
+              <label class="ck"><input type="checkbox" id="o-km" checked> Kilometres driven</label>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="y-print">Print</button>
+            <button class="btn primary" id="y-pdf">Download PDF</button>
+          </div>
+        </div>
+      </div>
+      <div class="warnbox" id="y-warn"></div>
+      <div class="stage" id="y-stage"></div>
+      <p class="said" id="y-said"></p>
+    </div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const TAX_BP = 1300, YEAR = 2026, FIRST_TRACKED = 10;
+  const BUSINESS = 'Sample Vehicle Inspections', PREPARED = 'December 12, 2026';
+  const $ = (s, r = document) => r.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[m]));
+  const fmt = (c) => '$' + (c / 100).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tax = (c) => { const n = c * TAX_BP, q = Math.floor(n / 10000); return (n % 10000) * 2 >= 10000 ? q + 1 : q; };
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fmtDate = (iso) => iso ? `${MONTHS[+iso.slice(5, 7) - 1]} ${+iso.slice(8, 10)}, ${iso.slice(0, 4)}` : '—';
+  const sum = (rows, f) => rows.reduce((t, r) => t + f(r), 0);
+  /** '' -> null (not entered); bad text -> NaN; otherwise integer cents. */
+  function parseMoney(text) {
+    const t = String(text).replace(/[$,\s]/g, '');
+    if (t === '') return null;
+    if (!/^\d+(\.\d{0,2})?$/.test(t)) return NaN;
+    return Math.round(Number(t) * 100);
+  }
+
+  /* ---------- sample data ---------- */
+  const earlier = [
+    { seq: 1, date: '2026-01-23', text: '1330.00' }, { seq: 2, date: '2026-02-06', text: '1216.00' },
+    { seq: 3, date: '2026-02-20', text: '1444.00' }, { seq: 4, date: '2026-03-06', text: '1292.00' },
+    { seq: 5, date: '2026-03-20', text: '1520.00' }, { seq: 6, date: '2026-04-03', text: '1368.00' },
+    { seq: 7, date: '2026-04-17', text: '1596.00' }, { seq: 8, date: '', text: '' }, { seq: 9, date: '', text: '' },
+  ];
+  const tracked = [
+    [10, '2026-05-29', 148200], [11, '2026-06-12', 163400], [12, '2026-06-26', 139300], [13, '2026-07-10', 174800],
+    [14, '2026-07-24', 157100], [15, '2026-08-07', 140600], [16, '2026-08-21', 182300], [17, '2026-09-04', 165900],
+    [18, '2026-09-18', 152000], [19, '2026-10-02', 178700], [20, '2026-10-16', 144400], [21, '2026-10-30', 169600],
+    [22, '2026-11-13', 155800], [23, '2026-11-27', 161100], [24, '2026-12-11', 173500],
+  ].map(([seq, date, sub]) => ({ seq, date, sub, earlier: false }));
+  const clients = [
+    { name: 'Northside Auto Auction', count: 330, sub: 1254000 },
+    { name: 'Lakeview Motors', count: 195, sub: 741000 },
+    { name: 'City Fleet Services', count: 107, sub: 411700 },
+  ];
+  const TYPES = {
+    vehicle: ['Fuel', 'Tires', 'Repairs & maintenance', 'Insurance', 'Parking & tolls', 'Licence & registration'],
+    general: ['Computer & equipment', 'Software & subscriptions', 'Phone & internet', 'Office supplies', 'Professional fees'],
+  };
+  const SECTION_LABEL = { vehicle: 'Vehicle expenses', general: 'General/Admin expenses' };
+  const X = (d, sec, type, desc, c, rep) => ({ d, sec, type, desc, c, rep });
+  const expenses = [
+    X('2026-06-05', 'vehicle', 'Fuel', 'Fuel fill-up', 8412, 1), X('2026-06-19', 'vehicle', 'Fuel', 'Fuel fill-up', 9147, 1),
+    X('2026-07-08', 'vehicle', 'Fuel', 'Fuel fill-up', 8830, 2), X('2026-07-22', 'vehicle', 'Fuel', 'Fuel fill-up', 9365, 2),
+    X('2026-08-12', 'vehicle', 'Fuel', 'Fuel fill-up', 8690, 3), X('2026-09-09', 'vehicle', 'Fuel', 'Fuel fill-up', 9025, 4),
+    X('2026-10-14', 'vehicle', 'Fuel', 'Fuel fill-up', 9510, 5), X('2026-11-11', 'vehicle', 'Fuel', 'Fuel fill-up', 8976, 6),
+    X('2026-10-28', 'vehicle', 'Tires', 'Four winter tires, installed', 116400, 5),
+    X('2026-11-04', 'vehicle', 'Tires', 'Tire storage, one season', 9000, 6),
+    X('2026-06-24', 'vehicle', 'Repairs & maintenance', 'Oil change', 10450, 1),
+    X('2026-09-16', 'vehicle', 'Repairs & maintenance', 'Front brake pads and rotors', 61240, 4),
+    X('2026-07-01', 'vehicle', 'Insurance', 'Auto insurance, 6 months', 103800, 2),
+    X('2026-08-20', 'vehicle', 'Parking & tolls', 'Highway tolls', 4635, 3),
+    X('2026-09-23', 'vehicle', 'Parking & tolls', 'Parking at inspection site', 1800, 4),
+    X('2026-10-21', 'vehicle', '', 'Car wash', 2200, 5),
+    X('2026-07-15', 'general', 'Computer & equipment', 'Laptop computer', 134999, 2),
+    X('2026-08-05', 'general', 'Computer & equipment', 'Tablet for inspections', 52900, 3),
+    X('2026-06-10', 'general', 'Software & subscriptions', 'Accounting software, 1 year', 22800, 1),
+    X('2026-06-01', 'general', 'Phone & internet', 'Cell phone, June', 6500, 1), X('2026-07-01', 'general', 'Phone & internet', 'Cell phone, July', 6500, 2),
+    X('2026-08-01', 'general', 'Phone & internet', 'Cell phone, August', 6500, 3), X('2026-09-01', 'general', 'Phone & internet', 'Cell phone, September', 6500, 4),
+    X('2026-10-01', 'general', 'Phone & internet', 'Cell phone, October', 6500, 5), X('2026-11-01', 'general', 'Phone & internet', 'Cell phone, November', 6500, 6),
+    X('2026-06-17', 'general', 'Office supplies', 'Printer paper and ink', 7483, 1),
+    X('2026-10-07', 'general', 'Office supplies', 'Clipboards, pens, folders', 3846, 5),
+    X('2026-11-18', 'general', 'Professional fees', 'Bookkeeping consultation', 25000, 6),
+  ];
+  const REPORT_COUNT = 6, BUSINESS_KM = 14820, KM_REPORTS = 6;
+
+  /* ---------- derived ---------- */
+  function invoices() {
+    const entered = earlier
+      .map((e) => ({ seq: e.seq, date: e.date, sub: parseMoney(e.text), earlier: true }))
+      .filter((e) => Number.isInteger(e.sub));
+    return [...entered, ...tracked].map((i) => ({ ...i, tax: tax(i.sub), total: i.sub + tax(i.sub) }));
+  }
+  const missingEarlier = () => earlier.filter((e) => !Number.isInteger(parseMoney(e.text))).map((e) => e.seq);
+  function rollup(rows) {
+    return { count: rows.length, sub: sum(rows, (r) => r.sub), tax: sum(rows, (r) => r.tax), total: sum(rows, (r) => r.total) };
+  }
+  /** Section -> ordered type groups (untyped rows last, under `otherLabel`). */
+  function grouped(otherLabel) {
+    return ['vehicle', 'general'].map((sec) => {
+      const rows = expenses.filter((x) => x.sec === sec).sort((a, b) => a.d.localeCompare(b.d));
+      const groups = [...TYPES[sec], ''].map((type) => {
+        const items = rows.filter((x) => x.type === type);
+        return { type, label: type || otherLabel, untyped: !type, items, total: sum(items, (x) => x.c) };
+      }).filter((g) => g.items.length);
+      return { sec, label: SECTION_LABEL[sec], groups, total: sum(rows, (x) => x.c), count: rows.length };
+    });
+  }
+  const listNumbers = (seqs) => seqs.map((s) => `#${s}`).join(', ');
+
+  /* ---------- 1 · earlier invoices ---------- */
+  function drawEarlierRows() {
+    $('#e-body').innerHTML = earlier.map((e, i) => `
+      <tr data-i="${i}">
+        <td class="num">#${e.seq}-${YEAR}</td>
+        <td class="d"><input type="date" value="${e.date}" aria-label="Invoice ${e.seq} date"></td>
+        <td class="s"><span class="money"><span>$</span><input class="tnum" inputmode="decimal" placeholder="0.00"
+          value="${esc(e.text)}" aria-label="Invoice ${e.seq} amount before tax"></span></td>
+        <td class="r calc tnum" data-c="tax"></td>
+        <td class="r calc tot tnum" data-c="tot"></td>
+      </tr>`).join('');
+    $('#e-body').addEventListener('input', (ev) => {
+      const tr = ev.target.closest('tr'); if (!tr) return;
+      const e = earlier[+tr.dataset.i];
+      if (ev.target.type === 'date') e.date = ev.target.value; else e.text = ev.target.value;
+      refreshEarlier();
+    });
+  }
+  function refreshEarlier() {
+    for (const tr of $('#e-body').children) {
+      const c = parseMoney(earlier[+tr.dataset.i].text);
+      const ok = Number.isInteger(c);
+      tr.querySelector('.money').classList.toggle('bad', Number.isNaN(c));
+      tr.querySelector('[data-c=tax]').textContent = ok ? fmt(tax(c)) : '—';
+      tr.querySelector('[data-c=tot]').textContent = ok ? fmt(c + tax(c)) : '—';
+    }
+    const all = invoices(), early = rollup(all.filter((i) => i.earlier)), year = rollup(all);
+    const missing = missingEarlier();
+    $('#e-meta').textContent = `${early.count} of ${FIRST_TRACKED - 1} entered`;
+    $('#e-foot-label').textContent = `Earlier invoices (${early.count})`;
+    $('#e-foot-sub').textContent = fmt(early.sub);
+    $('#e-foot-tax').textContent = fmt(early.tax);
+    $('#e-foot-tot').textContent = fmt(early.total);
+    $('#e-missing').textContent = missing.length ? `Still to enter: ${listNumbers(missing)}` : 'All earlier invoices are entered.';
+    $('#e-chips').innerHTML = [
+      `${year.count} invoices`, `${fmt(year.total)} billed`, `${fmt(year.tax)} HST`, `${fmt(year.sub)} income before tax`,
+    ].map((t) => `<span class="chip tnum">${t}</span>`).join('');
+    const shown = [...all.filter((i) => !i.earlier).slice(0, 2).reverse(), ...all.filter((i) => i.earlier).slice(-2).reverse()];
+    $('#e-list').innerHTML = shown.map((i) => `
+      <div class="hrow">
+        <span class="n">#${i.seq}-${YEAR}</span>
+        <span class="dt">${i.date || 'No date'}</span>
+        <span>${i.earlier ? '<span class="pill">Earlier · totals only</span>' : ''}</span>
+        <span class="amt tnum">${fmt(i.total)}</span>
+        <span class="acts">${i.earlier
+          ? '<button class="btn small">Edit</button>'
+          : '<button class="btn small">View</button><button class="btn small">Download PDF</button>'}</span>
+      </div>`).join('');
+  }
+
+  /* ---------- 2 · expense types ---------- */
+  function drawTypes() {
+    const row = (sec, x) => `
+      <div class="xrow">
+        <input type="date" value="${x.d}" aria-label="Date">
+        <select class="${x.type ? '' : 'empty'}" aria-label="Type">
+          <option value=""${x.type ? '' : ' selected'}>Pick a type…</option>
+          ${TYPES[sec].map((t) => `<option${t === x.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}
+        </select>
+        <input value="${esc(x.desc)}" aria-label="Description">
+        <span class="money"><span>$</span><input class="tnum" value="${(x.c / 100).toFixed(2)}" aria-label="Amount"></span>
+        <button class="x" aria-label="Remove row">✕</button>
+        ${x.type ? '' : `<span class="warn">⚠ No type yet. It still counts in the totals and prints under “Other”.</span>`}
+      </div>`;
+    const pick = (sec, descs) => descs.map((d) => expenses.find((x) => x.sec === sec && x.desc === d));
+    $('#x-vehicle').innerHTML = pick('vehicle', ['Four winter tires, installed', 'Car wash']).concat(expenses[6]).map((x) => row('vehicle', x)).join('');
+    $('#x-general').innerHTML = pick('general', ['Clipboards, pens, folders', 'Cell phone, October']).map((x) => row('general', x)).join('');
+    document.addEventListener('change', (ev) => {
+      if (!ev.target.matches('.xrow select')) return;
+      ev.target.classList.toggle('empty', !ev.target.value);
+      const warn = ev.target.closest('.xrow').querySelector('.warn');
+      if (warn) warn.hidden = !!ev.target.value;
+    });
+    for (const sec of ['vehicle', 'general']) {
+      $(`#t-${sec}`).innerHTML = TYPES[sec].map((t) => `<span class="chip">${esc(t)}</span>`).join('')
+        + '<span class="chip" style="background:transparent;border:1px dashed #C9C5BC">+ Add type</span>';
+    }
+  }
+
+  /* ---------- 3 · expense breakdown ---------- */
+  let level = 'types';
+  function drawBreakdown() {
+    const secs = grouped('No type yet'), total = sum(secs, (s) => s.total);
+    const untyped = expenses.filter((x) => !x.type).length;
+    $('#b-strip').innerHTML = `<strong>2026 so far</strong><span><b>${REPORT_COUNT}</b> reports</span>
+      <span class="tnum"><b>${fmt(total)}</b> total</span>
+      ${secs.map((s) => `<span class="tnum"><b>${fmt(s.total)}</b> ${s.sec === 'vehicle' ? 'vehicle' : 'general/admin'}</span>`).join('')}`;
+    $('#b-warn').hidden = untyped === 0;
+    $('#b-warn').innerHTML = `<span>${untyped} expense has no type yet, so it shows under “No type yet”.</span><button class="btn small">Give it a type</button>`;
+    const max = Math.max(...secs.flatMap((s) => s.groups.map((g) => g.total)));
+    let html = '';
+    for (const s of secs) {
+      html += `<tr class="sec"><td>${s.label} <span class="cnt">· ${s.count} items</span></td><td class="r tnum">${fmt(s.total)}</td></tr>`;
+      if (level === 'sections') continue;
+      for (const g of s.groups) {
+        const name = `<span class="${g.untyped ? 'notype' : ''}">${esc(g.label)}</span> <span class="cnt">· ${g.items.length}</span>`;
+        if (level === 'types') {
+          html += `<tr class="type"><td>${name}</td><td class="r tnum"><span class="bar" style="width:${Math.max(3, Math.round(g.total / max * 110))}px"></span>${fmt(g.total)}</td></tr>`;
+        } else {
+          html += `<tr class="typehead"><td>${name}</td><td class="r tnum">${fmt(g.total)}</td></tr>`
+            + g.items.map((x) => `<tr class="item"><td>${fmtDate(x.d)} · ${esc(x.desc)} <span class="cnt">· report #${x.rep}-${YEAR}</span></td><td class="r tnum">${fmt(x.c)}</td></tr>`).join('');
+        }
+      }
+    }
+    html += `<tr class="grand"><td>Total expenses</td><td class="r tnum">${fmt(total)}</td></tr>`;
+    $('#b-table').innerHTML = html;
+    for (const b of document.querySelectorAll('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.level === level));
+  }
+
+  /* ---------- 4 · year-end report ---------- */
+  function drawYearEnd() {
+    const opt = (id) => $(id).checked;
+    const all = invoices().sort((a, b) => a.seq - b.seq), year = rollup(all), early = rollup(all.filter((i) => i.earlier));
+    const secs = grouped('Other'), expTotal = sum(secs, (s) => s.total), missing = missingEarlier();
+    const head = (title) => `<div class="title">${title}</div><div class="by">${BUSINESS} · prepared ${PREPARED}</div><div class="rng">January 1 – December 31, ${YEAR}</div>`;
+    $('#y-warn').hidden = missing.length === 0;
+    $('#y-warn').innerHTML = `<span>Invoices ${listNumbers(missing)} have no amount yet, so the income below is incomplete.</span><button class="btn small" data-goto="earlier">Enter them</button>`;
+
+    const pages = [];
+    pages.push(`${head(`Year-End Summary ${YEAR}`)}
+      <h4>Income</h4>
+      <table>
+        <tr><td>Invoices issued</td><td class="r">${year.count}</td></tr>
+        <tr><td>Income before tax</td><td class="r">${fmt(year.sub)}</td></tr>
+        <tr><td>HST collected</td><td class="r">${fmt(year.tax)}</td></tr>
+        <tr class="b"><td>Total billed (incl. HST)</td><td class="r">${fmt(year.total)}</td></tr>
+      </table>
+      <div class="foot">Includes ${early.count} earlier invoices entered as totals (${fmt(early.sub)} before tax).${missing.length ? ` Not recorded: ${listNumbers(missing)}.` : ''}</div>
+      <h4>Expenses</h4>
+      <table>
+        ${secs.map((s) => `<tr class="grp"><td>${s.label}</td><td class="r">${fmt(s.total)}</td></tr>`
+          + s.groups.map((g) => `<tr class="ind"><td>${esc(g.label)}</td><td class="r">${fmt(g.total)}</td></tr>`).join('')).join('')}
+        <tr class="b"><td>Total expenses</td><td class="r">${fmt(expTotal)}</td></tr>
+      </table>
+      ${opt('#o-km') ? `<h4>Vehicle use</h4><table><tr><td>Business kilometres driven (${KM_REPORTS} mileage reports)</td><td class="r">${BUSINESS_KM.toLocaleString('en-CA')} km</td></tr></table>` : ''}
+      <div class="bottom"><table>
+        <tr><td>Income before tax</td><td class="r">${fmt(year.sub)}</td></tr>
+        <tr><td>Less total expenses</td><td class="r">− ${fmt(expTotal)}</td></tr>
+        <tr class="b"><td>Income less expenses</td><td class="r">${fmt(year.sub - expTotal)}</td></tr>
+      </table></div>`);
+
+    if (opt('#o-inv') || opt('#o-client')) {
+      let body = head('Invoices');
+      if (opt('#o-inv')) {
+        body += `<h4>Every invoice</h4><table>
+          <tr><th>Invoice #</th><th>Date</th><th class="r">Before tax</th><th class="r">HST</th><th class="r">Total</th></tr>
+          ${all.map((i) => `<tr><td>${i.seq}-${YEAR}${i.earlier ? ' †' : ''}</td><td>${fmtDate(i.date)}</td><td class="r">${fmt(i.sub)}</td><td class="r">${fmt(i.tax)}</td><td class="r">${fmt(i.total)}</td></tr>`).join('')}
+          <tr class="sub2"><td colspan="2">${year.count} invoices</td><td class="r">${fmt(year.sub)}</td><td class="r">${fmt(year.tax)}</td><td class="r">${fmt(year.total)}</td></tr>
+        </table><div class="foot">† Earlier invoice, entered as a total. The original invoice was made outside this app.</div>`;
+      }
+      if (opt('#o-client')) {
+        body += `<h4>Income by client</h4><table>
+          <tr><th>Client</th><th class="r">Inspections</th><th class="r">Amount (before tax)</th></tr>
+          ${clients.map((c) => `<tr><td>${esc(c.name)}</td><td class="r">${c.count}</td><td class="r">${fmt(c.sub)}</td></tr>`).join('')}
+          <tr><td>Earlier invoices (no client detail)</td><td class="r">—</td><td class="r">${fmt(early.sub)}</td></tr>
+          <tr class="sub2"><td colspan="2">Income before tax</td><td class="r">${fmt(year.sub)}</td></tr>
+        </table>`;
+      }
+      pages.push(body);
+    }
+
+    if (opt('#o-items')) {
+      pages.push(`${head('Expense detail')}` + secs.map((s) => `<h4>${s.label}</h4><table>
+        <tr><th>Date</th><th>Description</th><th>Report #</th><th class="r">Amount</th></tr>
+        ${s.groups.map((g) => `<tr class="grp"><td colspan="3">${esc(g.label)}</td><td class="r">${fmt(g.total)}</td></tr>`
+          + g.items.map((x) => `<tr><td>${fmtDate(x.d)}</td><td>${esc(x.desc)}</td><td>${x.rep}-${YEAR}</td><td class="r">${fmt(x.c)}</td></tr>`).join('')).join('')}
+        <tr class="sub2"><td colspan="3">${s.label} total</td><td class="r">${fmt(s.total)}</td></tr>
+      </table>`).join(''));
+    }
+    $('#y-stage').innerHTML = pages.map((p, i) => `<div class="paper tnum">${p}<span class="pg">Page ${i + 1} of ${pages.length}</span></div>`).join('');
+  }
+
+  /* ---------- wiring ---------- */
+  const LEDES = {
+    earlier: 'Entering invoices that existed before the app. Type an amount in #8 or #9: the HST, total, year chips and the year-end report all update.',
+    types: 'Each expense row gets a Type picked from a short list, so tires, fuel and computers can be totalled separately. Vehicle and General/Admin stay as the two sections.',
+    breakdown: 'Expense History shows Vehicle and General/Admin separately. Switch between the three levels of detail.',
+    yearend: 'The accountant document. Tick boxes to choose how much detail goes in; the pages below are what the PDF and printout would contain.',
+  };
+  const DRAW = { earlier: refreshEarlier, types: () => {}, breakdown: drawBreakdown, yearend: drawYearEnd };
+  function show(tab) {
+    for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+    for (const s of document.querySelectorAll('.proto > section')) s.hidden = s.id !== `tab-${tab}`;
+    $('#lede').textContent = LEDES[tab];
+    DRAW[tab]();
+  }
+  document.addEventListener('click', (ev) => {
+    const tab = ev.target.closest('.tabs button'); if (tab) return show(tab.dataset.tab);
+    const go = ev.target.closest('[data-goto]'); if (go) return show(go.dataset.goto);
+    const seg = ev.target.closest('.seg button'); if (seg) { level = seg.dataset.level; return drawBreakdown(); }
+    if (ev.target.id === 'y-short' || ev.target.id === 'y-full') {
+      for (const id of ['#o-inv', '#o-client', '#o-items', '#o-km']) $(id).checked = ev.target.id === 'y-full';
+      return drawYearEnd();
+    }
+    if (ev.target.id === 'y-pdf') $('#y-said').textContent = `In the app this saves Year-End-Summary-${YEAR}.pdf, the same way the tax summary saves today.`;
+    if (ev.target.id === 'y-print') $('#y-said').textContent = 'In the app this opens the print dialog with these same pages.';
+  });
+  document.addEventListener('change', (ev) => { if (ev.target.matches('.opts input')) drawYearEnd(); });
+
+  drawEarlierRows();
+  drawTypes();
+  show('earlier');
+})();
+</script>
+</body>
+</html>

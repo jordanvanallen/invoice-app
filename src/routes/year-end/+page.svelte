@@ -19,6 +19,7 @@
   import { toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot, printElement } from '$lib/ui/printReport';
+  import { isPrintShortcut } from '$lib/ui/printShortcut';
   import '$lib/styles/history.css';
 
   type LoadState = 'loading' | 'ready' | 'error';
@@ -88,6 +89,13 @@
   const matches = (preset: Readonly<YearEndOptions>) =>
     (Object.keys(preset) as Array<keyof YearEndOptions>).every((key) => options[key] === preset[key]);
 
+  /** Command-P (Control-P on Windows) prints the report, as the Print button does. */
+  function onKeydown(event: KeyboardEvent): void {
+    if (!isPrintShortcut(event)) return;
+    event.preventDefault();
+    void print();
+  }
+
   async function print(): Promise<void> {
     actionError = '';
     if (!paper || !reportReady) return;
@@ -111,6 +119,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <div class="history-head">
   <div>

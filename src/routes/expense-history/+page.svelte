@@ -36,6 +36,7 @@
   import { defaultInvoicePeriod, toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot, printElement } from '$lib/ui/printReport';
+  import { isPrintShortcut } from '$lib/ui/printShortcut';
   import { formatIsoDate } from '$lib/validation';
   import '$lib/styles/history.css';
 
@@ -195,6 +196,13 @@
       });
   });
 
+  /** Command-P (Control-P on Windows) prints the breakdown, when there is one to print. */
+  function onKeydown(event: KeyboardEvent): void {
+    if (!isPrintShortcut(event)) return;
+    event.preventDefault();
+    if (summaryDoc) void printSummary();
+  }
+
   async function printSummary(): Promise<void> {
     actionError = '';
     if (!summaryPaper) return;
@@ -334,6 +342,8 @@
   }
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 <div class="history-head">
   <div>
     <h1>Expense History</h1>
@@ -412,10 +422,12 @@
       bind:value={query}
       bind:this={searchInput}
       aria-label="Search finalized and cancelled expense reports"
-      placeholder="Search finalized expense reports — number, date, or description"
+      aria-describedby="expense-search-hint"
+      placeholder="Search expense reports"
     />
     {#if searching}<button onclick={clearSearch}>Clear</button>{/if}
   </div>
+  <p class="history-search-hint" id="expense-search-hint">Search by report number, date, or description.</p>
 
   <HistoryRangeControls
     bind:start={rangeStart}
@@ -474,8 +486,9 @@
                   {#each group.items as item (item.itemId)}
                     <tr class="item">
                       <th scope="row">
-                        {item.date ? formatIsoDate(item.date) : 'No date'} · {item.description}
-                        <span class="count">· report #{item.reportNumber}</span>
+                        {item.date ? formatIsoDate(item.date) : 'No date'}
+                        <span class="count">· report #{item.reportNumber} ·</span>
+                        {item.description}
                       </th>
                       <td>{formatDollars(item.amountCents)}</td>
                     </tr>

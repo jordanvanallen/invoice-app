@@ -51,6 +51,7 @@
     type MileageEditorRow,
   } from '$lib/ui/mileageEditor';
   import { handleAutosavingWindowCloseRequest } from '$lib/ui/windowClose';
+  import { focusableWithin, revealAndFocus } from '$lib/ui/reveal';
 
   type LoadState = 'loading' | 'ready' | 'error';
 
@@ -249,12 +250,7 @@
     && !row.startText.trim() && !row.endText.trim()));
 
   function focusField(id: string) {
-    const element = document.getElementById(id);
-    const target = element instanceof HTMLInputElement || element instanceof HTMLButtonElement
-      ? element
-      : element?.querySelector<HTMLElement>('input, button');
-    target?.scrollIntoView({ block: 'nearest' });
-    target?.focus();
+    revealAndFocus(focusableWithin(document.getElementById(id)));
   }
 
   async function focusAfterRender(id: string) {
@@ -315,13 +311,7 @@
   function jumpToFirstBlocker() {
     const target = firstMileageBlockerTarget(blockers);
     if (!target) return;
-    const element = document.getElementById(target.id);
-    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    element?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
-    const focusTarget = element instanceof HTMLInputElement || element instanceof HTMLButtonElement
-      ? element
-      : element?.querySelector<HTMLElement>('input, button') ?? element;
-    focusTarget?.focus();
+    revealAndFocus(focusableWithin(document.getElementById(target.id)));
   }
 
   let showPreview = $state(false);

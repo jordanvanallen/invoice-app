@@ -146,20 +146,46 @@
       && !isValidIsoDate(row.mileageApprovalDate)}
     {@const approvalExpanded = !approvalComplete || !row.approvalCollapsed}
     <div class="row" id="row-{row.uid}">
-      <input id={`inspection-number-${row.uid}`} class="tnum" placeholder="Inspection #" bind:value={row.inspectionNumber} />
-      <FuzzyCombobox label="" noun="client" entries={clients} onAddNew={addClient}
-        inputId={`client-${row.uid}`} bind:selectedId={row.clientId} bind:text={row.clientName} />
-      <FuzzyCombobox label="" noun="location" entries={locations} onAddNew={addLocation}
-        inputId={`location-${row.uid}`} bind:selectedId={row.locationId} bind:text={row.location} />
-      <DatePicker block bind:value={row.date} ariaLabel="Inspection date" fieldId={`inspection-date-${row.uid}`} />
-      <input id={`vin8-${row.uid}`} class="tnum vin" placeholder="8 chars" value={row.vin8}
-        oninput={(e) => (row.vin8 = normalizeVin8((e.currentTarget as HTMLInputElement).value))} />
-      <input class="tnum right" type="text" inputmode="decimal" placeholder="0.00"
-        value={row.mileageText} oninput={(event) => onMileage(i, event)} onblur={() => blurMileage(i)} />
-      <input class="tnum right fee" type="text" inputmode="decimal"
-        value={row.feeText} oninput={(event) => onFee(i, event)} onblur={() => blurFee(i)}
-        onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addAndFocusNext(); } }} />
-      <button class="del" title="Remove this row" onclick={() => removeRow(i)} aria-label="Remove row">✕</button>
+      <!-- Each field sits in a cell with its own label. In a wide window the cells dissolve into one
+           line under the column headings; in a narrower one, or with larger text, they wrap onto two
+           or three labelled lines (see the styles). The order, and so the Tab order, never changes. -->
+      <div class="cell c-number">
+        <span class="cell-label" aria-hidden="true">Inspection #</span>
+        <input id={`inspection-number-${row.uid}`} class="tnum" placeholder="Inspection #" bind:value={row.inspectionNumber} />
+      </div>
+      <div class="cell c-client">
+        <span class="cell-label" aria-hidden="true">Client</span>
+        <FuzzyCombobox label="" noun="client" entries={clients} onAddNew={addClient}
+          inputId={`client-${row.uid}`} bind:selectedId={row.clientId} bind:text={row.clientName} />
+      </div>
+      <div class="cell c-location">
+        <span class="cell-label" aria-hidden="true">Location</span>
+        <FuzzyCombobox label="" noun="location" entries={locations} onAddNew={addLocation}
+          inputId={`location-${row.uid}`} bind:selectedId={row.locationId} bind:text={row.location} />
+      </div>
+      <div class="cell c-date">
+        <span class="cell-label" aria-hidden="true">Date</span>
+        <DatePicker block bind:value={row.date} ariaLabel="Inspection date" fieldId={`inspection-date-${row.uid}`} />
+      </div>
+      <div class="cell c-vin">
+        <span class="cell-label" aria-hidden="true">Last 8 of VIN</span>
+        <input id={`vin8-${row.uid}`} class="tnum vin" placeholder="8 chars" value={row.vin8} aria-label="Last 8 of VIN"
+          oninput={(e) => (row.vin8 = normalizeVin8((e.currentTarget as HTMLInputElement).value))} />
+      </div>
+      <div class="cell c-mileage">
+        <span class="cell-label right" aria-hidden="true">Mileage ($)</span>
+        <input class="tnum right" type="text" inputmode="decimal" placeholder="0.00" aria-label="Mileage in dollars"
+          value={row.mileageText} oninput={(event) => onMileage(i, event)} onblur={() => blurMileage(i)} />
+      </div>
+      <div class="cell c-fee">
+        <span class="cell-label right" aria-hidden="true">Fee</span>
+        <input class="tnum right fee" type="text" inputmode="decimal" aria-label="Fee in dollars"
+          value={row.feeText} oninput={(event) => onFee(i, event)} onblur={() => blurFee(i)}
+          onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addAndFocusNext(); } }} />
+      </div>
+      <div class="cell c-del">
+        <button class="del" title="Remove this row" onclick={() => removeRow(i)} aria-label="Remove row">✕</button>
+      </div>
       {#if warns.length}
         <div class="warns">
           {#each warns as w}<span>⚠ {w}</span>{/each}
@@ -237,20 +263,42 @@
   .noshow header { background: var(--amber-50); }
   h2 { font-size: var(--fs-lg); font-weight: 600; margin: 0; }
   .meta { color: var(--text-secondary); font-weight: 600; }
-  /* Both sections share the same 8-column layout (mileage applies to all rows). */
-  .cols, .row {
-    display: grid;
-    grid-template-columns: 1fr 1.5fr 1.15fr 0.9fr 0.95fr 0.7fr 0.7fr 44px;
-    gap: var(--sp-2); align-items: start; padding: var(--sp-2) var(--sp-4);
+  /* Both sections share the same eight fields (mileage applies to all rows).
+     How they are laid out depends on how much room the card has FOR THE TEXT SIZE IN USE: the
+     container queries below are in em, which a container query measures against the card's own
+     font size, so Large and Extra-large text move to a roomier layout sooner.
+       narrow:  three labelled lines   number, client / location, date / VIN, mileage, fee, ✕
+       medium:  two labelled lines     number, client, location / date, VIN, mileage, fee, ✕
+       wide:    one line under the column headings */
+  .card { font-size: var(--fs-base); }
+  .cols, .row { gap: var(--sp-2); align-items: start; padding: var(--sp-2) var(--sp-4); }
+  .row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) calc(44px * var(--fs-scale)); }
+  .cols { display: none; background: var(--bg-sunken); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .4px; color: var(--text-secondary); }
+  .cell { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+  .cell-label { color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .4px; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .c-number { grid-column: span 3; }
+  .c-client { grid-column: span 4; }
+  .c-location { grid-column: span 4; }
+  .c-date { grid-column: span 3; }
+  .c-vin, .c-mileage, .c-fee { grid-column: span 2; }
+  .c-del { align-self: end; }
+  @container (min-width: 35em) {
+    .c-number, .c-client, .c-date, .c-vin { grid-column: span 2; }
+    .c-location { grid-column: span 3; }
+    .c-mileage, .c-fee { grid-column: span 1; }
   }
-  .cols { background: var(--bg-sunken); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .4px; color: var(--text-secondary); }
+  @container (min-width: 72em) {
+    .cols, .row { display: grid; grid-template-columns: 1fr 1.5fr 1.15fr 0.9fr 0.95fr 0.7fr 0.7fr calc(44px * var(--fs-scale)); }
+    .cell { display: contents; }
+    .cell-label { display: none; }
+  }
   /* Inset each label to match the input text below it (input border 1px + padding 12px). */
   .cols span { padding: 0 13px; }
   .row { border-top: 1px solid var(--border); }
   .row input { height: var(--input-h); padding: 0 12px; font-size: var(--fs-base); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-surface); width: 100%; }
   .right { text-align: right; }
   input.right { text-align: right; }
-  .del { height: var(--input-h); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--text-muted); cursor: pointer; }
+  .del { width: 100%; height: var(--input-h); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--text-muted); cursor: pointer; }
   .del:hover { color: var(--red-600); border-color: var(--red-600); }
   .add { width: 100%; min-height: 48px; border: none; border-top: 1px solid var(--border); background: var(--bg-surface); color: var(--accent-strong); font-size: var(--fs-base); font-weight: 600; cursor: pointer; }
   .card > .add { border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px); }

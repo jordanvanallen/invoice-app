@@ -76,6 +76,7 @@
   } from '$lib/ui/expenseSequence';
   import { addAndRefreshComboboxEntry, type ComboboxAddNewResult } from '$lib/ui/combobox';
   import { handleAutosavingWindowCloseRequest } from '$lib/ui/windowClose';
+  import { focusableWithin, revealAndFocus } from '$lib/ui/reveal';
 
   const ADD_LABELS: Record<ExpenseCategory, string> = {
     vehicle: 'Add a vehicle expense',
@@ -128,9 +129,7 @@
 
   async function focusAfterRender(id: string) {
     await tick();
-    const element = document.getElementById(id);
-    element?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    element?.focus();
+    revealAndFocus(document.getElementById(id));
   }
 
   function addExpense(category: ExpenseCategory) {
@@ -363,10 +362,8 @@
   function jumpToFirstBlocker() {
     const target = firstExpenseBlockerTarget(buildDraft(), expenseEditorRowUids(sections));
     if (!target) return;
-    const element = document.getElementById(target.id);
-    element?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    if (element instanceof HTMLInputElement || element instanceof HTMLButtonElement) element.focus();
-    else element?.querySelector<HTMLElement>('input, button')?.focus();
+    const field = focusableWithin(document.getElementById(target.id));
+    revealAndFocus(field);
   }
 
   let showConfirm = $state(false);

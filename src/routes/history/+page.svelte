@@ -450,10 +450,13 @@
       bind:value={query}
       bind:this={searchInput}
       aria-label="Search finalized and cancelled invoices"
-      placeholder="Search finalized invoices — client, VIN, inspection #, number, or date"
+      aria-describedby="invoice-search-hint"
+      placeholder="Search invoices"
     />
     {#if searching}<button onclick={clearSearch}>Clear</button>{/if}
   </div>
+  <!-- Under the box, where it can wrap: as a placeholder it was cut off mid-word in a narrow window. -->
+  <p class="history-search-hint" id="invoice-search-hint">Search by client, VIN, inspection #, invoice number, or date.</p>
 
   <HistoryRangeControls
     bind:start={rangeStart}

@@ -43,6 +43,7 @@
   import type { Settings, DraftInvoice, FinalizedSnapshot } from '$lib/types';
   import type { CatalogEntry } from '$lib/db/catalog-repo';
   import { toEditorRow, type EditorRow } from '$lib/ui/editorRow';
+  import { revealAndFocus } from '$lib/ui/reveal';
 
   let loaded = $state(false);
   let settings = $state<Settings | null>(null);
@@ -350,23 +351,21 @@
     const blocker = finalizeBlockers[0];
     if (!blocker) return;
     if (blocker.field === 'issueDate') {
-      document.getElementById('invoice-date')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      document.getElementById('invoice-date')?.focus();
+      revealAndFocus(document.getElementById('invoice-date'));
       return;
     }
     if (blocker.lineIndex === null) return;
     const row = allLines[blocker.lineIndex];
     if (!row) return;
-    const el = document.getElementById(`row-${row.uid}`);
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-
     if (blocker.field === 'mileageApprover' || blocker.field === 'mileageApprovalDate') {
       row.approvalCollapsed = false;
       await tick();
     }
 
     const targetId = blockerFocusIds[blocker.field]?.(row.uid);
-    if (targetId) document.getElementById(targetId)?.focus();
+    const target = targetId ? document.getElementById(targetId) : null;
+    // The field itself, so it ends up clear of the totals bar; the row when the field is not there.
+    revealAndFocus(target ?? document.getElementById(`row-${row.uid}`), target);
   }
 
   async function doFinalize() {
@@ -722,7 +721,7 @@
     border-radius: var(--r-sm); background: var(--bg-surface); color: var(--red-600); font-weight: 600; cursor: pointer; }
   .discard-draft:disabled { cursor: default; opacity: .6; }
   .draft-recovery-error { margin-bottom: var(--sp-4); }
-  .head { display: flex; align-items: center; gap: var(--sp-4); margin-bottom: var(--sp-4); }
+  .head { display: flex; align-items: center; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap; margin-bottom: var(--sp-4); }
   .head .spacer { flex: 1; }
   .invoice-number { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 600; }
   .invoice-number input { width: 72px; height: var(--input-h); padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--text-primary); font-size: var(--fs-base); }

@@ -33,6 +33,9 @@ describe('printing whole rows in WebKit', () => {
     expect(appCss).toContain('.print-root.measuring { display: block; position: absolute;');
     expect(appCss).toContain('.print-root tr.print-row { display: table; table-layout: fixed; width: 100%; break-inside: avoid; }');
     expect(appCss).toContain('.print-root .print-keep { break-inside: avoid; }');
+    // A row about half a page tall or more, and the block holding it, may break.
+    for (const name of ['print-row-tall', 'print-keep-loose']) expect(helper).toContain(`'${name}'`);
+    expect(appCss).toContain('.print-root tr.print-row.print-row-tall, .print-root .print-keep.print-keep-loose { break-inside: auto; }');
   });
 
   test('the measuring class never outlives the measurement', () => {

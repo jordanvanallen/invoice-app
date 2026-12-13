@@ -76,6 +76,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .print-root table.print-rows > colgroup { display: none; }
 .print-root tr.print-row { display: table; table-layout: fixed; width: 100%; break-inside: avoid; }
 .print-root .print-keep { break-inside: avoid; }
+/* A row about half a page tall or more may continue onto the next page, and so may the block that
+   holds it with its heading: see TALL_ROW_PX in printReport.ts. */
+.print-root tr.print-row.print-row-tall, .print-root .print-keep.print-keep-loose { break-inside: auto; }
 @page { size: letter; margin: 0.6in; }
 @media print {
   html, body.has-print-root { height: auto; background: #fff; }

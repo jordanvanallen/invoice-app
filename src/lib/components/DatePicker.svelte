@@ -128,9 +128,10 @@
   let armed = false;
   function arm() { armed = true; }
   function guard(event: MouseEvent, action: () => void) {
-    const keyboardActivation = event.detail === 0
-      && event.clientX === 0
-      && event.clientY === 0;
+    // A click made from the keyboard has no click count. (Its coordinates are
+    // not a test: the Mac webview reports the middle of the button, not 0,0,
+    // so Return and Space on a day did nothing there.)
+    const keyboardActivation = event.detail === 0;
     if (keyboardActivation) {
       action();
       return;
@@ -145,6 +146,12 @@
   }
 
   async function onDayKeydown(event: KeyboardEvent, date: Date) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      // Chosen here rather than left to the click the webview makes from the key.
+      event.preventDefault();
+      await pick(date.getDate());
+      return;
+    }
     const next = moveCalendarDateByKey(date, event.key);
     if (!next) return;
     event.preventDefault();

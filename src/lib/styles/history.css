@@ -53,8 +53,9 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  margin-bottom: var(--sp-6);
+  margin-bottom: var(--sp-1);
 }
+.history-search-hint { margin: 0 0 var(--sp-6); color: var(--text-muted); font-size: var(--fs-sm); }
 .history-search input {
   flex: 1;
   min-width: 0;
@@ -99,6 +100,8 @@
 .history-toolbar legend { padding: 0 var(--sp-1); color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 700; }
 .history-presets { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .history-presets button[aria-pressed='true'] { color: #fff; background: var(--accent-fill); border-color: var(--accent-fill); }
+/* Pressed and pointed at: still white on the fill colour, not white on the pale hover tint. */
+.history-presets button[aria-pressed='true']:hover:not(:disabled) { color: #fff; background: var(--accent-fill-hover); border-color: var(--accent-fill-hover); }
 .history-date-field { display: flex; flex-direction: column; gap: var(--sp-1); }
 .history-date-field label { color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 600; }
 .history-export-primary { min-height: var(--target); margin-left: auto; padding-inline: var(--sp-5, 20px); color: #fff; background: var(--accent-fill); border-color: var(--accent-fill); }
@@ -189,7 +192,7 @@
 .history-breakdown-warn a { color: var(--accent-strong); font-weight: 600; }
 .history-breakdown-table { width: 100%; border-collapse: collapse; }
 .history-breakdown-table th,
-.history-breakdown-table td { padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); font-weight: 400; text-align: left; }
+.history-breakdown-table td { padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); font-weight: 400; text-align: left; vertical-align: top; }
 .history-breakdown-table td { text-align: right; white-space: nowrap; }
 /* A long description or type name with no spaces wraps instead of pushing the amounts off the card. */
 .history-breakdown-table th { overflow-wrap: anywhere; word-break: break-word; }

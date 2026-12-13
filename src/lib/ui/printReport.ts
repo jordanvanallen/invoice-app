@@ -20,6 +20,17 @@ export function isWebKitEngine(userAgent: string): boolean {
 const KEEP_WHOLE_ROWS = 8;
 
 /**
+ * A row taller than this (CSS px at paper width; about half a Letter page) is
+ * allowed to continue onto the next page. Kept whole, a row that does not fit
+ * in what is left of a page moves to the next one and leaves its heading and
+ * column labels behind at the foot of the page; a row taller than a page
+ * cannot be kept whole at all.
+ */
+const TALL_ROW_PX = 430;
+const TALL_ROW_CLASS = 'print-row-tall';
+const LOOSE_KEEP_CLASS = 'print-keep-loose';
+
+/**
  * WebKit ignores `break-inside: avoid` on table rows: at the end of a page it
  * prints the first lines of a long cell and carries the rest of the row to the
  * next page. It does keep a block-level table together, so each row of the
@@ -36,14 +47,20 @@ export function keepRowsWhole(root: HTMLElement): void {
   root.classList.add(MEASURING_CLASS); // laid out off screen at paper width
   try {
     const measured = new Map<HTMLTableElement, Array<number | null>>();
+    const tall = new Set<HTMLTableRowElement>();
     for (const table of Array.from(root.querySelectorAll('table'))) {
       const widths = fixedColumnWidths(table);
-      if (widths) measured.set(table, widths);
+      if (!widths) continue;
+      measured.set(table, widths);
+      for (const tableRow of Array.from(table.rows)) {
+        if (tableRow.getBoundingClientRect().height > TALL_ROW_PX) tall.add(tableRow);
+      }
     }
     for (const [table, widths] of measured) {
       const rows = Array.from(table.rows);
       for (const tableRow of rows) {
         tableRow.classList.add('print-row');
+        if (tall.has(tableRow)) tableRow.classList.add(TALL_ROW_CLASS);
         let column = 0;
         for (const tableCell of Array.from(tableRow.cells)) {
           const width = tableCell.colSpan === 1 ? widths[column] : null;
@@ -61,10 +78,14 @@ export function keepRowsWhole(root: HTMLElement): void {
       const heading = keep.previousElementSibling;
       if (heading?.tagName === 'H3') keep.appendChild(heading);
       const bodyRows = rows.filter((tableRow) => tableRow.parentElement?.tagName !== 'THEAD');
+      const first = rows.slice(0, rows.length - bodyRows.length + 2);
+      const kept = bodyRows.length <= KEEP_WHOLE_ROWS ? rows : first;
+      // A block holding a tall row cannot be kept on one page. Letting it break
+      // keeps the heading with the start of that row instead of stranding it.
+      if (kept.some((tableRow) => tall.has(tableRow))) keep.classList.add(LOOSE_KEEP_CLASS);
       if (bodyRows.length <= KEEP_WHOLE_ROWS) {
         keep.appendChild(wrapper);
       } else {
-        const first = rows.slice(0, rows.length - bodyRows.length + 2);
         for (const tableRow of first) keep.appendChild(tableRow);
       }
     }

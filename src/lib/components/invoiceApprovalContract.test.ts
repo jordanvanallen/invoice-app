@@ -265,7 +265,9 @@ describe('invoice approval component contracts', () => {
     expect(jumpHandler).toContain('row.approvalCollapsed = false;');
     expect(jumpHandler).toContain('await tick();');
     expect(jumpHandler).toContain('const targetId = blockerFocusIds[blocker.field]?.(row.uid);');
-    expect(jumpHandler).toContain('document.getElementById(targetId)?.focus();');
+    expect(jumpHandler).toContain('const target = targetId ? document.getElementById(targetId) : null;');
+    // Scrolled to the middle of the view and then focused, so it is never left under the totals bar.
+    expect(jumpHandler).toContain('revealAndFocus(target ?? document.getElementById(`row-${row.uid}`), target);');
     expect(jumpHandler).not.toContain("querySelector('input')");
   });
 
@@ -274,7 +276,7 @@ describe('invoice approval component contracts', () => {
     expect(route).toContain("const issueDateBlocker = $derived(finalizeBlockers.find((blocker) => blocker.field === 'issueDate'))");
     expect(route).toContain('fieldId="invoice-date"');
     expect(route).toContain('invalid={!!issueDateBlocker}');
-    expect(route).toContain("document.getElementById('invoice-date')?.focus()");
+    expect(route).toContain("revealAndFocus(document.getElementById('invoice-date'));");
     expect(route).toContain('Fix the invoice date to finish');
   });
 });

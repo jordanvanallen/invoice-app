@@ -96,5 +96,7 @@
   .rail-footer .who { color:var(--text-secondary); font-size:var(--fs-sm); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .rail-footer .bk { color:var(--text-muted); font-size:var(--fs-xs); }
   .rail-footer .bk.warn { color:var(--amber-600); }
-  main { padding:var(--sp-8); overflow:auto; }
+  /* The editors pin a totals bar to the bottom of this scrolling area. The scroll padding keeps a
+     field that is tabbed to, or scrolled to, clear of it instead of underneath it. */
+  main { padding:var(--sp-8); overflow:auto; scroll-padding-bottom:calc(120px * var(--fs-scale)); scroll-padding-top:var(--sp-4); }
 </style>
