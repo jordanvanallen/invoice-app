@@ -1,6 +1,5 @@
 import type { ReportBlock, ReportDoc, ReportRow, ReportTable } from '../report/reportDoc';
 import { assertReportDoc } from '../report/reportDoc';
-import { breakLongRuns } from './breakableText';
 
 const TEAL = '#0E7C7B';
 const MUTED = '#5A6663';
@@ -35,18 +34,17 @@ function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
 }
 
 /**
- * Text as pdfmake can always lay it out: one run of words, none too long to wrap.
+ * Text as one run of words. Pasted text can carry line breaks, including ones
+ * that are not ordinary white space (the Unicode line and paragraph
+ * separators, NEXT LINE and the other control characters). Each would start a
+ * new line, making a row many lines tall however few characters it has. They
+ * all become single spaces, as the on-screen report shows them.
  *
- * - Pasted text can carry line breaks, including ones that are not ordinary
- *   white space (the Unicode line and paragraph separators, NEXT LINE and the
- *   other control characters). Each would start a new line, making a row many
- *   lines tall however few characters it has. They all become single spaces,
- *   as the on-screen report shows them.
- * - A long run with no space in it is given places to break (see
- *   `breakLongRuns`), so its column cannot be widened past the page.
+ * (A long run with no spaces in it is made able to wrap for every PDF, where
+ * the bytes are generated: see `withBreakableText`.)
  */
 export function printableText(text: string): string {
-  return breakLongRuns(text.replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim());
+  return text.replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim();
 }
 
 /**
@@ -54,8 +52,8 @@ export function printableText(text: string): string {
  * than a page that way and leaves it out of the PDF altogether, while its
  * amount stays in the totals. So a table holding text long enough to risk that
  * lets its rows continue onto the next page instead. Text is laid out as one
- * run of words that can always wrap (see `printableText`), so its length
- * bounds its height: 300 characters stay under half a page even in a column
+ * run of words that can always wrap (see `printableText` and
+ * `withBreakableText`), so its length bounds its height: 300 characters stay under half a page even in a column
  * only twelve characters wide.
  */
 const LONGEST_UNBROKEN_CELL = 300;

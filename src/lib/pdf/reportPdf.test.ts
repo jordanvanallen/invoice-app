@@ -60,22 +60,10 @@ describe('text in report PDFs', () => {
     }
   });
 
-  test('gives a long run with no spaces places to break, so its column cannot outgrow the page', () => {
-    const reference = 'REF' + 'A1B2C3D4E5'.repeat(8);
-    const printable = printableText(`Parts ${reference} paid`);
-    // Nothing visible is added or lost.
-    expect(printable.replaceAll('\u200b', '')).toBe(`Parts ${reference} paid`);
-    const longestPiece = Math.max(...printable.split(/[ \u200b]/).map((piece) => [...piece].length));
-    expect(longestPiece).toBeLessThanOrEqual(24);
-    // Characters outside the basic plane are never cut in half.
-    expect(printableText('🚗'.repeat(40)).replaceAll('\u200b', '')).toBe('🚗'.repeat(40));
-  });
-
   test('is made printable in every cell, heading and note', () => {
     const report = reportWith(`Line one\u0085line two ${'X'.repeat(60)}`);
     report.pages[0].blocks.unshift({ type: 'heading', text: 'Vehicle\u2028expenses' }, { type: 'note', text: 'N'.repeat(60) });
     const text = JSON.stringify(buildReportPdf(report));
     expect(text).not.toMatch(/\\u0085|\\u2028|\u0085|\u2028/);
-    expect(text).not.toMatch(/[XN]{25}/);
   });
 });

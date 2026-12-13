@@ -191,6 +191,8 @@
 .history-breakdown-table th,
 .history-breakdown-table td { padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--border); font-weight: 400; text-align: left; }
 .history-breakdown-table td { text-align: right; white-space: nowrap; }
+/* A long description or type name with no spaces wraps instead of pushing the amounts off the card. */
+.history-breakdown-table th { overflow-wrap: anywhere; word-break: break-word; }
 .history-breakdown-table tr:first-child th,
 .history-breakdown-table tr:first-child td { border-top: 0; }
 .history-breakdown-table .count { color: var(--text-muted); font-size: var(--fs-sm); font-weight: 400; }

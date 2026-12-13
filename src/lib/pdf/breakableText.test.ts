@@ -1,29 +1,44 @@
 import { describe, expect, test } from 'vitest';
-import { breakLongRuns, withBreakableText } from './breakableText';
+import { breakablePieces, withBreakableText } from './breakableText';
 
-const ZWSP = '​';
+/** All the text a pdfmake node prints, in order. */
+function printed(node: unknown): string {
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) return node.map(printed).join('');
+  if (node && typeof node === 'object' && 'text' in node) return printed((node as { text: unknown }).text);
+  return '';
+}
 
 describe('long runs of text', () => {
-  test('ordinary words are left alone', () => {
-    expect(breakLongRuns('Four winter tires, 225/65R17')).toBe('Four winter tires, 225/65R17');
-    expect(breakLongRuns('Windshield-replacement')).toBe('Windshield-replacement');
+  test('ordinary text stays in one piece', () => {
+    expect(breakablePieces('Four winter tires, 225/65R17')).toEqual(['Four winter tires, 225/65R17']);
+    expect(breakablePieces('Windshield-replacement')).toEqual(['Windshield-replacement']);
+    expect(breakablePieces('')).toEqual(['']);
   });
 
-  test('a run with no spaces gets places to break, and nothing visible changes', () => {
+  test('a run with no spaces is cut into short pieces, with nothing added or lost', () => {
     const reference = `REF${'A1B2C3D4E5'.repeat(8)}`;
-    const breakable = breakLongRuns(`Parts ${reference} paid`);
-    expect(breakable.replaceAll(ZWSP, '')).toBe(`Parts ${reference} paid`);
-    const longestPiece = Math.max(...breakable.split(/[ ​]/).map((piece) => [...piece].length));
-    expect(longestPiece).toBeLessThanOrEqual(24);
+    const pieces = breakablePieces(`Parts ${reference} paid in full`);
+    expect(pieces.join('')).toBe(`Parts ${reference} paid in full`);
+    expect(pieces[0]).toBe('Parts ');
+    expect(pieces.at(-1)).toBe(' paid in full');
+    expect(Math.max(...pieces.slice(1, -1).map((piece) => piece.length))).toBe(12);
+    // No invisible characters: Preview copies a zero-width space out as a real one.
+    expect(pieces.join('')).not.toMatch(/[\u200b\u00ad\u2060]/);
   });
 
   test('characters outside the basic plane are never cut in half', () => {
-    expect(breakLongRuns('🚗'.repeat(40)).replaceAll(ZWSP, '')).toBe('🚗'.repeat(40));
+    const pieces = breakablePieces('🚗'.repeat(40));
+    expect(pieces.join('')).toBe('🚗'.repeat(40));
+    for (const piece of pieces) expect(piece).toMatch(/^(?:🚗)+$/u);
   });
 
-  test('doing it twice changes nothing more', () => {
-    const once = breakLongRuns('X'.repeat(100));
-    expect(breakLongRuns(once)).toBe(once);
+  test('several long runs in one text are each cut', () => {
+    const text = `${'A'.repeat(30)} and ${'B'.repeat(30)}`;
+    const pieces = breakablePieces(text);
+    expect(pieces.join('')).toBe(text);
+    expect(pieces).toContain(' and ');
+    expect(Math.max(...pieces.map((piece) => piece.length))).toBeLessThanOrEqual(12);
   });
 });
 
@@ -31,7 +46,7 @@ describe('a document whose text can all wrap', () => {
   const long = 'L'.repeat(60);
 
   test('every piece of printed text is covered, wherever pdfmake accepts it', () => {
-    const doc = withBreakableText({
+    const original = {
       content: [
         long,
         { text: long },
@@ -41,8 +56,13 @@ describe('a document whose text can all wrap', () => {
         { ul: [long] },
         { table: { widths: ['*', 'auto'], body: [[long, { text: long }]] } },
       ],
-    });
-    expect(JSON.stringify(doc)).not.toMatch(/L{25}/);
+    };
+    const doc = withBreakableText(original);
+    expect(JSON.stringify(doc)).not.toMatch(/L{13}/);
+    // The same words in the same places.
+    expect(printed(doc.content[0])).toBe(long);
+    expect(printed(doc.content[2])).toBe(long + long);
+    expect((doc.content[2] as { text: Array<{ bold?: boolean }> }).text[1].bold).toBe(true);
   });
 
   test('nothing that is not printed text is touched, and the original is not changed', () => {
@@ -51,7 +71,7 @@ describe('a document whose text can all wrap', () => {
       pageSize: 'LETTER',
       styles: { ['s'.repeat(30)]: { font: 'F'.repeat(30) } },
       footer,
-      content: [{ text: long, style: 's'.repeat(30), alignment: 'right', margin: [0, 2, 0, 12] }],
+      content: [{ text: long, style: 's'.repeat(30), alignment: 'right', margin: [0, 2, 0, 12] }, { text: 'short' }],
     };
     const doc = withBreakableText(original);
     expect(doc.footer).toBe(footer);
@@ -59,6 +79,7 @@ describe('a document whose text can all wrap', () => {
     expect(doc.styles).toEqual(original.styles);
     expect(doc.content[0].style).toBe('s'.repeat(30));
     expect(doc.content[0].margin).toEqual([0, 2, 0, 12]);
+    expect(doc.content[1]).toEqual({ text: 'short' });
     expect(original.content[0].text).toBe(long);
   });
 });

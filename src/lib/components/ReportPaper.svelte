@@ -92,7 +92,9 @@
   /* A long run with no spaces (a reference number, a web address) wraps inside its own cell. Without
      this it ran over the report number and amount beside it, on screen and on the printed page. */
   td { overflow-wrap: anywhere; word-break: break-word; }
-  td:not(:last-child) { padding-right: 16px; }
+  /* Headings get the same gap as the cells under them, so a right-aligned heading ends where its
+     figures end. (With the gap on cells only, "Before tax" and "HST" sat 10px right of their values.) */
+  td:not(:last-child), th:not(:last-child) { padding-right: 16px; }
   tr.group td { background: #F1EFEA; font-weight: 700; }
   tr.indent td:first-child { padding-left: 24px; }
   tr.subtotal td { border-bottom-color: #1C2826; font-weight: 700; }
