@@ -5,6 +5,7 @@ import {
   LIVE_FILE,
   PENDING_FILE,
   STAGING_FILE,
+  UNCONFIRMED_FILE,
   applyPendingRestore,
   cancelPendingRestore,
   stagePendingRestore,
@@ -117,6 +118,7 @@ describe('applying a staged restore at startup', () => {
       [LIVE_FILE]: NEW,
       [ASIDE_FILE]: OLD,
       [`${ASIDE_FILE}-wal`]: OLD_WAL,
+      [UNCONFIRMED_FILE]: '',
     });
     await applied?.commit();
     expect(data.snapshot()).toEqual({ [LIVE_FILE]: NEW });
@@ -148,6 +150,31 @@ describe('applying a staged restore at startup', () => {
     expect(data.snapshot()).toEqual(live);
   });
 
+  test('a confirmed restore is never undone, even when clearing the old database away did not finish', async () => {
+    const data = folder({ ...live, [PENDING_FILE]: NEW });
+    const applied = await applyPendingRestore(data.files);
+    data.failAt(2); // confirmed (operation 1), then the first removal of the old database fails
+    await expect(applied?.commit()).rejects.toThrow(Stop);
+    data.neverFail();
+    // The person carries on working in the restored database.
+    data.stored.set(LIVE_FILE, `${NEW}, plus records entered since`);
+
+    // A later launch has nothing to check and nothing it could roll back.
+    expect(await applyPendingRestore(data.files)).toBeNull();
+    expect(data.snapshot()).toEqual({ [LIVE_FILE]: `${NEW}, plus records entered since` });
+  });
+
+  test('a swap that stopped before the latest changes of the old database were moved keeps them with it', async () => {
+    const data = folder({ ...live, [PENDING_FILE]: NEW });
+    data.failAt(3); // marker written, main file moved aside, then stopped before its -wal
+    await expect(applyPendingRestore(data.files)).rejects.toThrow(Stop);
+    data.neverFail();
+    data.stored.delete(PENDING_FILE); // and the staged backup is gone by the next launch
+
+    expect(await applyPendingRestore(data.files)).toBeNull();
+    expect(data.snapshot()).toEqual(live);
+  });
+
   test('a leftover from an earlier finished restore does not get in the way of a new one', async () => {
     const data = folder({ [LIVE_FILE]: OLD, [ASIDE_FILE]: 'older still', [PENDING_FILE]: NEW });
     const applied = await applyPendingRestore(data.files);
@@ -169,7 +196,7 @@ describe('stopping at any point never leaves half a database', () => {
 
   test('during the swap, whether the new database is then kept or rejected', async () => {
     for (const outcome of ['commit', 'rollback'] as const) {
-      for (let stopAt = 1; stopAt <= 12; stopAt += 1) {
+      for (let stopAt = 1; stopAt <= 14; stopAt += 1) {
         const data = folder({ ...live, [PENDING_FILE]: NEW });
         data.failAt(stopAt);
         await applyPendingRestore(data.files).catch(() => null);
@@ -201,10 +228,27 @@ describe('stopping at any point never leaves half a database', () => {
     }
   });
 
+  test('a clean-up that stopped, followed by a launch where the database will not open', async () => {
+    for (let stopAt = 1; stopAt <= 8; stopAt += 1) {
+      const data = folder({ ...live, [PENDING_FILE]: NEW });
+      const applied = await applyPendingRestore(data.files);
+      data.failAt(stopAt);
+      const confirmed = await applied?.commit().then(() => true, () => stopAt > 1);
+      data.neverFail();
+      const again = await applyPendingRestore(data.files);
+      // Only a restore that was never confirmed is offered for rolling back.
+      expect(again === null, `commit stopped at ${stopAt}`).toBe(confirmed);
+      if (again) await again.rollback();
+      expect(await applyPendingRestore(data.files)).toBeNull();
+      expectWholeBooks(data.snapshot(), `commit stopped at ${stopAt}, then rollback`);
+      expect(data.snapshot()[LIVE_FILE], `commit stopped at ${stopAt}`).toBe(confirmed ? NEW : OLD);
+    }
+  });
+
   test('the loops above do reach every file operation', async () => {
     const data = folder({ ...live, [PENDING_FILE]: NEW });
     const applied = await applyPendingRestore(data.files);
-    expect(data.operations()).toBeLessThan(12);
+    expect(data.operations()).toBeLessThan(14);
     const before = data.operations();
     await applied?.rollback();
     expect(data.operations() - before).toBeLessThan(8);
