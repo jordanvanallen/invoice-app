@@ -144,29 +144,19 @@ export function formatInvoiceNumberList(seqs: readonly number[]): string {
 /**
  * Whether an earlier invoice belongs to a date range. One without a date is
  * only known to belong to its year, so it counts for All time and for ranges
- * that cover that whole year, never for part of one. For a year still in
- * progress "the whole year" ends at `today` (an ISO date), so the History
- * preset "This year" (January 1 to today) includes it.
+ * that cover that whole calendar year (the History preset "This year" is one),
+ * never for part of a year: a quarter's tax summary must not pick up income
+ * that may belong to another quarter.
  */
 export function earlierInvoiceInRange(
   invoice: Pick<EarlierInvoice, 'year' | 'issueDate'>,
   range: ClosedDateRange | null,
-  today: string = localIsoDate(new Date()),
 ): boolean {
   if (range === null) return true;
   if (invoice.issueDate !== '') {
     return invoice.issueDate >= range.start && invoice.issueDate <= range.end;
   }
-  const yearStart = `${invoice.year}-01-01`;
-  const yearEnd = `${invoice.year}-12-31`;
-  const coveredThrough = today >= yearStart && today < yearEnd ? today : yearEnd;
-  return range.start <= yearStart && range.end >= coveredThrough;
-}
-
-function localIsoDate(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
+  return range.start <= `${invoice.year}-01-01` && range.end >= `${invoice.year}-12-31`;
 }
 
 export interface EarlierInvoiceTotals {

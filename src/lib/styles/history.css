@@ -162,6 +162,8 @@
   border-radius: var(--r-md);
   overflow: hidden;
 }
+/* Figures for the previous range, for the moment the new range is loading. */
+.history-breakdown.stale { opacity: .6; }
 .history-breakdown-head {
   display: flex;
   align-items: center;

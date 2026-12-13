@@ -68,6 +68,8 @@
   let rangeSummary = $state<ExpenseSummaryData | null>(null);
   /** Which selection `rangeSummary` was read for (see `summaryKey`). */
   let rangeSummaryKey = $state('');
+  /** The heading for the range `rangeSummary` was read for, so figures are never shown under another range's name. */
+  let rangeSummaryLabel = $state('');
   let summaryError = $state('');
   let summaryRevision = $state(0);
   let businessName = $state('My business');
@@ -115,7 +117,8 @@
   const summaryKey = $derived(`${summaryRevision}:${JSON.stringify(resolution.kind === 'invalid' ? 'invalid' : resolution.range)}`);
   // Only while the figures on hand belong to the selection on screen. For the moment a new range is
   // loading there is nothing to print, rather than the last range's figures under the new range's label.
-  const summaryDoc = $derived(rangeSummary && rangeSummaryKey === summaryKey && resolution.kind !== 'invalid'
+  const summaryCurrent = $derived(rangeSummaryKey === summaryKey);
+  const summaryDoc = $derived(rangeSummary && summaryCurrent && resolution.kind !== 'invalid'
     ? expenseSummaryReport({
         rangeLabel: historyRangeLabel(resolution.range),
         preparedOn: toIsoDate(new Date()),
@@ -182,6 +185,7 @@
         if (!summaryRequests.isCurrent(requestId)) return;
         rangeSummary = summary;
         rangeSummaryKey = key;
+        rangeSummaryLabel = historyRangeLabel(current.range);
         summaryError = '';
       })
       .catch((error: unknown) => {
@@ -423,9 +427,10 @@
   {#if summaryError}
     <p class="history-error" role="alert">Could not load the expense breakdown: {summaryError}</p>
   {:else if !searching && breakdown && resolution.kind !== 'invalid' && breakdown.itemCount > 0}
-    <section class="history-breakdown" aria-labelledby="expense-breakdown-title">
+    <section class="history-breakdown" class:stale={!summaryCurrent} aria-busy={!summaryCurrent}
+      aria-labelledby="expense-breakdown-title">
       <header class="history-breakdown-head">
-        <h2 id="expense-breakdown-title">Breakdown · {historyRangeLabel(resolution.range)}</h2>
+        <h2 id="expense-breakdown-title">Breakdown · {rangeSummaryLabel}</h2>
         <div class="history-presets" role="group" aria-label="Level of detail">
           {#each LEVELS as option (option.key)}
             <button type="button" aria-pressed={level === option.key} onclick={() => (level = option.key)}>

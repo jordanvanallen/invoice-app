@@ -206,7 +206,7 @@ If you started using the app part‑way through a year, you can add the invoices
 
 1. Open **Invoices → History** and click **Earlier invoices**.
 2. Choose the **Year**. The app lists every number that comes before the first invoice you locked in the app. For example, if your first locked invoice is `#10‑2026`, it lists `#1` to `#9`.
-3. Type each invoice’s **amount before tax**. Add its **date** if you want it counted in quarterly or other part‑year date ranges; without a date it counts toward its year only.
+3. Type each invoice’s **amount before tax**. Add its **date** if you want it counted in quarterly or other part‑year date ranges; without a date it counts only in **All time** and in ranges that cover its whole calendar year, such as **This year**.
 4. Click **Save earlier invoices**. Leave a row blank if you do not have that invoice yet; **Still to enter** shows which numbers are missing.
 
 The HST on an earlier invoice is worked out when you save its amount and then kept. If you later change your HST rate or registration in Settings, the Earlier invoices box tells you and offers **Recalculate HST for every row**.
@@ -253,7 +253,7 @@ Invoice Maker protects your data automatically:
 
 - A full backup is saved **every time you lock an invoice, expense report, or mileage report**, as a dated file (`invoice-backup-YYYY-MM-DD.db`). The 14 most recent are kept.
 - You can back up any time from **Settings → Backups → Back up now**. The last backup time shows at the bottom of the left menu.
-- To bring back your data from a backup — for example on a new computer — use **Settings → Backups → Restore from a backup**. The app checks the file first and shows what it contains (including how many invoices, expense reports, and mileage reports were locked). Before replacing anything it saves a copy of your current data as `invoice-before-restore.db` in your backups folder. If that copy cannot be saved, the app stops and tells you why; you can fix the folder and try again, or choose to restore without a copy.
+- To bring back your data from a backup — for example on a new computer — use **Settings → Backups → Restore from a backup**. The app checks the file first and shows what it contains (including how many invoices, expense reports, and mileage reports were locked). Before replacing anything it saves a copy of your current data in your backups folder, in a file named `invoice-before-restore` followed by the date and time (for example `invoice-before-restore-2026-12-13-141502.db`). Each restore makes a new one, and the app never deletes them. If that copy cannot be saved, the app stops and tells you why; you can fix the folder and try again, or choose to restore without a copy. The restored data replaces yours only after the app has restarted and opened it successfully; if the backup cannot be opened, your data is left as it was and the app tells you.
 
 **Strongly recommended:** set **Settings → Backups → Where backups are saved** (and, if you like, **Settings → General → Where PDFs are saved** for PDFs) to a **Dropbox**, **OneDrive**, or **Google Drive** folder. Then your backups and PDFs are copied off your computer automatically — so you’re safe even if the PC fails.
 

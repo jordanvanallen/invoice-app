@@ -12,49 +12,26 @@ export function vacuumIntoSql(path: string): string {
   return `VACUUM INTO '${escapeSqlitePath(path)}'`;
 }
 
-/** The file operations writeDatabaseCopy needs (tauri-plugin-fs in the app). */
-export interface CopyFileOps {
-  join(dir: string, name: string): Promise<string>;
-  remove(path: string): Promise<void>;
-  rename(from: string, to: string): Promise<void>;
+const two = (value: number) => String(value).padStart(2, '0');
+
+/** Local YYYY-MM-DD (not UTC) so file names match the person's calendar day. */
+export function localDateStamp(now: Date): string {
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
 }
 
-/** Name of the in-progress file for a copy that will be called `name`. */
-export function partialCopyName(name: string): string {
-  return name.replace(/\.db$/, '') + '.partial.db';
+/** The day's backup file: one per day, replaced by a later backup the same day. */
+export function datedBackupName(now: Date): string {
+  return `invoice-backup-${localDateStamp(now)}.db`;
 }
 
-/** Copies still being written; each new one waits for the one before it. */
-let copyQueue: Promise<unknown> = Promise.resolve();
+export const DATED_BACKUP_RE = /^invoice-backup-\d{4}-\d{2}-\d{2}\.db$/;
 
 /**
- * Write a consistent copy of the database to `dir/name` and return its path.
- * The copy is made under a temporary name and only then moved into place, so
- * a file that already has that name survives until the new copy is complete.
- * (VACUUM INTO refuses to overwrite; deleting the old file first would lose
- * it whenever the copy then failed.)
- *
- * Copies run one at a time. Lock & Save backs up in the background, and Back
- * up now can be clicked while it runs; two copies sharing one temporary file
- * could otherwise each undo the other's work. If the move into place fails the
- * existing file is left alone, because it may be a newer, good copy.
+ * The copy of the current data made before a restore. The time is part of the
+ * name so that no two restores share a file: a safety copy is never replaced.
  */
-export function writeDatabaseCopy(
-  db: { execute(sql: string): Promise<unknown> },
-  files: CopyFileOps,
-  dir: string,
-  name: string,
-): Promise<string> {
-  const copy = copyQueue.then(async () => {
-    const path = await files.join(dir, name);
-    const partial = await files.join(dir, partialCopyName(name));
-    await files.remove(partial).catch(() => {}); // left over from an interrupted copy
-    await db.execute(vacuumIntoSql(partial));
-    await files.rename(partial, path); // replaces an existing file on every platform the app runs on
-    return path;
-  });
-  copyQueue = copy.catch(() => {}); // a failed copy must not block the next one
-  return copy;
+export function safetyCopyName(now: Date): string {
+  return `invoice-before-restore-${localDateStamp(now)}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}.db`;
 }
 
 /** Run on startup; expect a single row whose value is 'ok'. */

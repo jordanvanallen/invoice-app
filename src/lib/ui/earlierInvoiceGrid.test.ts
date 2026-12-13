@@ -28,9 +28,10 @@ describe('earlier invoice grid rows', () => {
     expect(earlierGridRows(1, [])).toEqual([]);
   });
 
-  test('without an in-app invoice, shows saved rows and one blank row for the next number', () => {
+  test('without an in-app invoice, shows every number so far and one blank row for the next', () => {
     expect(earlierGridRows(null, [])).toEqual([{ seq: 1, issueDate: '', amountText: '' }]);
-    expect(earlierGridRows(null, [saved(1, 100), saved(3, 300)]).map((row) => row.seq)).toEqual([1, 3, 4]);
+    // #2 was skipped: it stays on the list, blank, so it can be filled in later.
+    expect(earlierGridRows(null, [saved(1, 100), saved(3, 300)]).map((row) => row.seq)).toEqual([1, 2, 3, 4]);
     expect(nextEarlierGridRow(earlierGridRows(null, [saved(3, 300)]))).toEqual({ seq: 5, issueDate: '', amountText: '' });
   });
 
@@ -107,8 +108,10 @@ describe('a first in-app number too high to list every number before it', () => 
 
   test('the grid shows the saved rows and one blank row instead of every number', () => {
     expect(earlierGridRows(first, [])).toEqual([{ seq: 1, issueDate: '', amountText: '' }]);
+    // A number skipped earlier (#1 and #2 here) stays on the list so it can still be filled in.
     const rows = earlierGridRows(first, [saved(3, 1000)]);
-    expect(rows.map((row) => row.seq)).toEqual([3, 4]);
+    expect(rows.map((row) => row.seq)).toEqual([1, 2, 3, 4]);
+    expect(rows.map((row) => row.amountText)).toEqual(['', '', '10.00', '']);
   });
 
   test('rows can be added up to the number before the first in-app invoice, and no further', () => {

@@ -19,7 +19,7 @@ function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
     const column = table.columns[cells.length];
     const right = (entry.align ?? column?.align) === 'right';
     cells.push({
-      text: entry.text,
+      text: oneLine(entry.text),
       ...(right ? { alignment: 'right', noWrap: true } : {}),
       ...(bold ? { bold: true } : {}),
       ...(reportRow.kind === 'group' ? { fillColor: GROUP_FILL } : {}),
@@ -37,9 +37,21 @@ function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
  * Rows are normally kept whole on a page. pdfmake cannot place a row taller
  * than a page that way and leaves it out of the PDF altogether, so a table
  * holding text long enough to risk that lets its rows continue onto the next
- * page instead. A full page of the widest column holds about 3,000 characters.
+ * page instead. Text is laid out as one run of words (see `oneLine`), so its
+ * length bounds its height: 600 characters stay well under a page even in the
+ * narrowest column and the widest script.
  */
-const LONGEST_UNBROKEN_CELL = 1000;
+const LONGEST_UNBROKEN_CELL = 600;
+
+/**
+ * Cell text as one run of words. Pasted text can carry line breaks (including
+ * the Unicode line and paragraph separators), which would make a row many
+ * lines tall however few characters it has; the on-screen report collapses
+ * them the same way.
+ */
+function oneLine(text: string): string {
+  return text.replace(/\s+/gu, ' ').trim();
+}
 
 function hasVeryLongCell(table: ReportTable): boolean {
   return table.rows.some((reportRow) => reportRow.cells.some((entry) => entry.text.length > LONGEST_UNBROKEN_CELL));

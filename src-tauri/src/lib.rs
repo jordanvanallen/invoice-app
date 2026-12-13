@@ -1,4 +1,5 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod backup;
 mod database;
 
 #[tauri::command]
@@ -21,9 +22,12 @@ pub fn run() {
     }
 
     builder
+        .manage(backup::CopyLock::default())
         .invoke_handler(tauri::generate_handler![
             greet,
-            database::execute_sqlite_transaction
+            database::execute_sqlite_transaction,
+            backup::copy_sqlite_database,
+            backup::list_dated_backups
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

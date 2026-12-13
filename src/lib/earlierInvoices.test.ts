@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { historyPresets } from './history/history';
 import {
   earlierInvoiceAmounts,
   earlierInvoiceInRange,
@@ -123,23 +124,24 @@ describe('earlier invoices and date ranges', () => {
   });
 
   test('an undated earlier invoice counts only when the range covers its whole year', () => {
-    const later = '2027-03-01';
-    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-12-31' }, later)).toBe(true);
-    expect(earlierInvoiceInRange(undated, { start: '2025-06-01', end: '2027-01-31' }, later)).toBe(true);
-    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-03-31' }, later)).toBe(false);
-    expect(earlierInvoiceInRange(undated, { start: '2026-01-02', end: '2026-12-31' }, later)).toBe(false);
+    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-12-31' })).toBe(true);
+    expect(earlierInvoiceInRange(undated, { start: '2025-06-01', end: '2027-01-31' })).toBe(true);
+    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-03-31' })).toBe(false);
+    expect(earlierInvoiceInRange(undated, { start: '2026-01-02', end: '2026-12-31' })).toBe(false);
   });
 
-  test('while its year is still in progress, the year so far counts as the whole year', () => {
-    const today = '2026-12-12';
-    // "This year" in History is January 1 to today.
-    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: today }, today)).toBe(true);
-    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-12-31' }, today)).toBe(true);
-    // "This quarter" and a range that stops before today are still only part of the year.
-    expect(earlierInvoiceInRange(undated, { start: '2026-10-01', end: today }, today)).toBe(false);
-    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-12-11' }, today)).toBe(false);
-    // Another year is unaffected by today's date.
-    expect(earlierInvoiceInRange({ year: 2025, issueDate: '' }, { start: '2025-01-01', end: '2025-12-11' }, today)).toBe(false);
-    expect(earlierInvoiceInRange({ year: 2027, issueDate: '' }, { start: '2027-01-01', end: '2027-12-31' }, today)).toBe(true);
+  test('part of a year never includes it, whatever today\'s date is', () => {
+    // On March 15 the first quarter so far starts on January 1, like the year so far.
+    // An undated invoice must not land in that quarter's tax summary.
+    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-03-15' })).toBe(false);
+    expect(earlierInvoiceInRange(undated, { start: '2026-01-01', end: '2026-12-30' })).toBe(false);
+  });
+
+  test('the History preset "This year" is the whole calendar year, so it includes it', () => {
+    const { thisYear, thisQuarter } = historyPresets(new Date(2026, 2, 15));
+    expect(thisYear).toEqual({ start: '2026-01-01', end: '2026-12-31' });
+    expect(earlierInvoiceInRange(undated, thisYear)).toBe(true);
+    expect(thisQuarter).toEqual({ start: '2026-01-01', end: '2026-03-15' });
+    expect(earlierInvoiceInRange(undated, thisQuarter)).toBe(false);
   });
 });

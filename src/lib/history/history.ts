@@ -41,7 +41,9 @@ export function historyPresets(now: Date): {
 } {
   const year = now.getFullYear();
   return {
-    thisYear: Object.freeze({ start: `${year}-01-01`, end: toIsoDate(now) }),
+    // The whole calendar year, not "so far": records are never dated ahead, and a full year is the
+    // one range an undated earlier invoice can be counted in (see earlierInvoiceInRange).
+    thisYear: calendarYearRange(year),
     lastYear: calendarYearRange(year - 1),
     thisQuarter: Object.freeze({
       start: toIsoDate(new Date(year, Math.floor(now.getMonth() / 3) * 3, 1)),

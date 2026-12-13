@@ -7,10 +7,17 @@ const fsCalls = vi.hoisted(() => ({
   invoiceFolder: '',
   /** Writes under a folder starting with one of these are refused. */
   refuse: [] as string[],
+  /** The Downloads folder cannot be looked up (a redirected folder that is offline). */
+  noDownloads: false,
+  desktop: true,
 }));
 
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => fsCalls.desktop }));
 vi.mock('@tauri-apps/api/path', () => ({
-  downloadDir: async () => '/home/me/Downloads',
+  downloadDir: async () => {
+    if (fsCalls.noDownloads) throw 'the Downloads folder could not be found';
+    return '/home/me/Downloads';
+  },
   join: async (...parts: string[]) => parts.join('/'),
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({
@@ -42,6 +49,8 @@ describe('saveMileagePdf', () => {
     fsCalls.writes.length = 0;
     fsCalls.invoiceFolder = '';
     fsCalls.refuse = [];
+    fsCalls.noDownloads = false;
+    fsCalls.desktop = true;
   });
 
   test('saves to Downloads and says why when the chosen PDF folder cannot be written', async () => {
@@ -57,6 +66,34 @@ describe('saveMileagePdf', () => {
       problem: 'forbidden path: /home/me/.hidden/pdfs/2026-mileage/Mileage-Report-3-2026.pdf',
     });
     expect(fsCalls.writes.map((write) => write.path)).toEqual([result.path]);
+  });
+
+  test('a Downloads folder that cannot be found does not get in the way of a PDF folder that works', async () => {
+    fsCalls.invoiceFolder = '/data/pdfs';
+    fsCalls.noDownloads = true;
+
+    const result = await saveMileagePdf(snapshot());
+
+    expect(result).toEqual({
+      fileName: 'Mileage-Report-3-2026.pdf',
+      path: '/data/pdfs/2026-mileage/Mileage-Report-3-2026.pdf',
+      fellBack: false,
+    });
+  });
+
+  test('with no PDF folder chosen and no Downloads folder, the save is reported as failed', async () => {
+    fsCalls.noDownloads = true;
+
+    const result = await saveMileagePdf(snapshot());
+
+    expect(result).toEqual({
+      fileName: 'Mileage-Report-3-2026.pdf',
+      path: null,
+      fellBack: true,
+      problem: 'the Downloads folder could not be found',
+      failed: true,
+    });
+    expect(fsCalls.writes).toHaveLength(0);
   });
 
   test('reports a failed save instead of handing the file to the webview downloader', async () => {

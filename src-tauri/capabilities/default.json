@@ -46,7 +46,7 @@
     },
     {
       "identifier": "fs:allow-rename",
-      "allow": [{ "path": "$HOME/**/*.db" }, { "path": "$DOWNLOAD/**/*.db" }]
+      "allow": [{ "path": "$APPCONFIG/*" }]
     },
     {
       "identifier": "fs:allow-exists",

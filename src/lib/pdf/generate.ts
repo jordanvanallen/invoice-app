@@ -13,6 +13,7 @@ import { getInvoiceFolder } from '../stores/prefs';
 import type { ReportDoc } from '../report/reportDoc';
 import { buildReportPdf } from './reportPdf';
 import { errorMessage } from '../ui/errorMessage';
+import { isTauri } from '@tauri-apps/api/core';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // pdfmake 0.3's vfs_fonts module IS the font map (keys are 'Roboto-Regular.ttf' …),
@@ -44,28 +45,24 @@ export interface SaveResult {
  *
  * If the chosen folder cannot be written (moved, unplugged, or somewhere the
  * app is not allowed to write) the file goes to Downloads instead and the
- * result says why. If that fails too the result is marked `failed`; the caller
- * shows it. The webview's own downloader is only used outside the desktop app:
- * inside it, the Mac webview stalls the whole window on a download.
+ * result says why. If nothing could be written the result is marked `failed`;
+ * the caller shows it. The webview's own downloader is only used outside the
+ * desktop app: inside it, the Mac webview stalls the whole window on a download.
  */
 async function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): Promise<SaveResult> {
   const bytes = await docBytes(doc);
-  const [{ downloadDir, join }, { writeFile, mkdir }] = await Promise.all([
-    import('@tauri-apps/api/path'),
-    import('@tauri-apps/plugin-fs'),
-  ]);
-
-  let downloads: string;
-  try {
-    downloads = await downloadDir();
-  } catch {
-    // Not running in the desktop app (a browser preview): use the browser's download.
+  if (!isTauri()) {
+    // A browser preview of the app: use the browser's download.
     try {
       await (pdfMake.createPdf(doc as TDocumentDefinitions) as any).download(fileName);
     } catch { /* ignore */ }
     return { fileName, path: null, fellBack: true };
   }
 
+  const [{ downloadDir, join }, { writeFile, mkdir }] = await Promise.all([
+    import('@tauri-apps/api/path'),
+    import('@tauri-apps/plugin-fs'),
+  ]);
   const writeUnder = async (base: string): Promise<string> => {
     const dir = subFolder ? await join(base, subFolder) : base;
     if (subFolder) {
@@ -76,17 +73,22 @@ async function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): P
     return path;
   };
 
+  // The chosen folder first. Downloads is looked up only when it is needed, so a
+  // Downloads folder that cannot be found never gets in the way of a folder that works.
   const chosen = getInvoiceFolder();
-  try {
-    return { fileName, path: await writeUnder(chosen || downloads), fellBack: false };
-  } catch (error) {
-    const problem = errorMessage(error);
-    if (chosen) {
-      try {
-        return { fileName, path: await writeUnder(downloads), fellBack: true, problem };
-      } catch { /* report the first failure below */ }
+  let problem = '';
+  if (chosen) {
+    try {
+      return { fileName, path: await writeUnder(chosen), fellBack: false };
+    } catch (error) {
+      problem = errorMessage(error);
     }
-    return { fileName, path: null, fellBack: true, problem, failed: true };
+  }
+  try {
+    const path = await writeUnder(await downloadDir());
+    return chosen ? { fileName, path, fellBack: true, problem } : { fileName, path, fellBack: false };
+  } catch (error) {
+    return { fileName, path: null, fellBack: true, problem: problem || errorMessage(error), failed: true };
   }
 }
 

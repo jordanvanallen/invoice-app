@@ -275,7 +275,9 @@
       <!-- Groups, not ARIA table roles: with the date picker's modal dialog inside a table cell,
            the Mac webview exposed nothing of the open calendar to assistive technology. The
            column headings are for the eye only, since every control and figure names itself. -->
-      <div class="grid" role="group" aria-label={`Earlier invoices for ${year}`}>
+      <!-- Locked while a save is running: the grid is reloaded from what was saved, which would
+           silently drop anything typed in the meantime. -->
+      <fieldset class="grid" aria-label={`Earlier invoices for ${year}`} disabled={saving}>
         <div class="line head" aria-hidden="true">
           <span>Invoice #</span>
           <span>Date (optional)</span>
@@ -324,7 +326,7 @@
           <span class="right tnum"><span class="mobile-label spoken">HST</span>{formatDollars(totals.taxCents)}</span>
           <span class="right tnum"><span class="mobile-label spoken">Total</span>{formatDollars(totals.totalCents)}</span>
         </div>
-      </div>
+      </fieldset>
       {#if canAdd}
         <button type="button" class="add" onclick={addRow}>+ Add another invoice number</button>
       {/if}
@@ -368,6 +370,7 @@
   .body { margin: 0; padding: var(--sp-4); }
   .hint { margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); background: var(--accent-tint); color: var(--text-secondary); border-radius: var(--r-md); font-size: var(--fs-sm); }
   .hint b { color: var(--text-primary); }
+  fieldset.grid { min-width: 0; margin: 0; padding: 0; border: 0; }
   .line { display: grid; grid-template-columns: 9ch calc(240px * var(--fs-scale)) minmax(130px, 200px) minmax(9ch, 1fr) minmax(10ch, 1fr); align-items: center; gap: var(--sp-3); padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
   .line.head { border-top: 0; padding-top: 0; color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 700; }
   .right, .calc { text-align: right; white-space: nowrap; }

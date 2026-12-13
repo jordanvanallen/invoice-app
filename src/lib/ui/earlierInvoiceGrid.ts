@@ -1,5 +1,6 @@
 import {
   earlierInvoiceAmounts,
+  EARLIER_LIST_MAX,
   earlierInvoiceLimit,
   earlierNumbersAreListed,
   earlierInvoiceProblems,
@@ -22,7 +23,8 @@ export interface EarlierGridRow {
  * The grid for one year. When the app already has an issued invoice for the
  * year, the rows are exactly the numbers before it (1 to first − 1), filled
  * from what is saved. Otherwise, or when that would be too many numbers to
- * list, it shows the saved rows plus one blank row for the next number.
+ * list, it shows every number up to the highest one saved plus one blank row
+ * for the next number.
  */
 export function earlierGridRows(
   firstTrackedSeq: number | null,
@@ -34,8 +36,13 @@ export function earlierGridRows(
   if (limit !== null && earlierNumbersAreListed(firstTrackedSeq)) {
     for (let seq = 1; seq <= limit; seq += 1) seqs.add(seq);
   } else {
-    const next = Math.max(0, ...seqs) + 1;
-    if (limit === null || next <= limit) seqs.add(next);
+    // Every number up to the highest one saved, so a number that was skipped
+    // can still be filled in, then one blank row for the next number.
+    const top = Math.max(0, ...seqs);
+    if (top <= EARLIER_LIST_MAX) {
+      for (let seq = 1; seq <= top; seq += 1) seqs.add(seq);
+    }
+    if (limit === null || top + 1 <= limit) seqs.add(top + 1);
   }
   return [...seqs].sort((a, b) => a - b).map((seq) => {
     const invoice = bySeq.get(seq);
