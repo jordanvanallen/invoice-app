@@ -102,6 +102,11 @@ describe('opening the database at startup', () => {
     expect(recovered.calls).toEqual(['begin', 'open']);
     expect(recovered.notices[0]).toContain('The copy kept from before your last restore has been put back');
 
+    const missing = startup({ outcome: 'missing' });
+    await openAfterStartupRestore(missing.steps);
+    expect(missing.calls).toEqual(['begin', 'open']);
+    expect(missing.notices[0]).toContain('started with empty books');
+
     const abandoned = startup({ outcome: 'abandoned' });
     await openAfterStartupRestore(abandoned.steps);
     expect(abandoned.calls).toEqual(['begin', 'open']);

@@ -15,7 +15,7 @@
 
 /** What the native side found and did at startup. */
 export interface StartupRestore {
-  outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned' | 'recovered';
+  outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned' | 'recovered' | 'missing';
   /** Why the restore was abandoned. */
   reason: string | null;
 }
@@ -59,6 +59,12 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
     steps.notify(
       'The app\'s data file was missing. The copy kept from before your last restore has been put back; '
       + 'anything entered since that restore is not in it. If you have a newer backup, restore it from Settings → Backups.',
+    );
+  }
+  if (restore.outcome === 'missing') {
+    steps.notify(
+      'The app\'s data files were missing from its folder, so it has started with empty books. '
+      + 'Restore your most recent backup from Settings → Backups.',
     );
   }
   if (restore.outcome !== 'applied') return steps.open();

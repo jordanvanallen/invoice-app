@@ -93,9 +93,11 @@ fn dated_backups(dir: &Path) -> Result<Vec<String>, String> {
 /// and return that name. It never replaces a file: if `file_name` is taken it
 /// tries `…-2.db`, `…-3.db` and so on.
 ///
-/// A hard link gives the copy its name in one step, complete or not at all.
-/// Where the drive has no hard links (exFAT, FAT), the name is claimed with an
-/// empty file first and the copy moved over that.
+/// A hard link gives the copy its name in one step, complete or not at all,
+/// and refuses a name that is taken. Where the drive has no hard links (exFAT,
+/// FAT), the copy is renamed to the first name nothing has; copies are made one
+/// at a time (`CopyLock`), so nothing of the app's takes the name in between.
+/// Either way the name never exists as an empty or half-written file.
 fn publish_safety_copy(dir: &Path, partial: &Path, file_name: &str) -> Result<String, String> {
     let stem = file_name.trim_end_matches(".db");
     for attempt in 1..=SAFETY_COPY_NAMES {
@@ -110,29 +112,16 @@ fn publish_safety_copy(dir: &Path, partial: &Path, file_name: &str) -> Result<St
                 return Ok(name);
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => {} // no hard links here: claim the name instead
+            Err(_) => {} // no hard links here
         }
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&destination)
-        {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(format!(
-                    "Could not create {name} in {}: {error}",
-                    dir.display()
-                ))
-            }
+        match fs::symlink_metadata(&destination) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            // Taken, or cannot be told: never risk replacing it.
+            _ => continue,
         }
-        return match fs::rename(partial, &destination) {
-            Ok(()) => Ok(name),
-            Err(error) => {
-                let _ = fs::remove_file(&destination); // the empty file that claimed the name
-                Err(format!("Could not put the finished copy in place: {error}"))
-            }
-        };
+        return fs::rename(partial, &destination)
+            .map(|()| name)
+            .map_err(|error| format!("Could not put the finished copy in place: {error}"));
     }
     Err(format!(
         "Too many copies named like {file_name} already exist."

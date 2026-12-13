@@ -54,6 +54,9 @@ const STATE: &str = "restore-state";
 const ROLLBACK_READY: &str = "restore-rollback-ready";
 /// What SQLite keeps beside a database's main file.
 const SIDES: [&str; 3] = ["-wal", "-shm", "-journal"];
+/// Where side files go when their main file has vanished: they may hold the
+/// newest records, and are of use again if the main file is ever found.
+const ORPHANED: &str = "invoice-orphaned.db";
 
 /// The file operations the swap needs. Tests substitute one that stops part-way.
 trait Files: Sync {
@@ -191,6 +194,9 @@ enum Outcome {
     /// The database file was gone, and the copy an earlier restore had set
     /// aside was put in its place.
     Recovered,
+    /// A restore was under way and neither the restored database nor the copy
+    /// of the previous one is there any more. The app will start empty.
+    Missing,
 }
 
 fn failed(action: &str, error: impl std::fmt::Display) -> String {
@@ -227,6 +233,25 @@ fn remove_side_files(files: &impl Files, main: &Path) -> Result<(), String> {
         files
             .remove(&with_suffix(main, side))
             .map_err(|error| failed("Could not clear a leftover database file", error))?;
+    }
+    Ok(())
+}
+
+/// Move the side files of a database whose main file is missing out of the
+/// way, intact, so that they are neither lost nor applied to another database.
+fn set_orphaned_side_files_aside(files: &impl Files, dir: &Path) -> Result<(), String> {
+    let live = dir.join(LIVE);
+    let orphaned = dir.join(ORPHANED);
+    for side in SIDES {
+        let from = with_suffix(&live, side);
+        let there = files
+            .exists(&from)
+            .map_err(|error| failed("Could not check the data folder", error))?;
+        if there {
+            files
+                .rename(&from, &with_suffix(&orphaned, side))
+                .map_err(|error| failed("Could not set a leftover database file aside", error))?;
+        }
     }
     Ok(())
 }
@@ -349,11 +374,17 @@ async fn begin(files: &impl Files, dir: &Path, copy_attempts: u32) -> Result<Out
                 finish_rollback(files, dir, true)?;
                 return Ok(Outcome::RolledBack);
             }
+            // Neither database is there. Nothing can be put back; say so
+            // rather than start with empty books as if nothing had happened.
+            set_orphaned_side_files_aside(files, dir)?;
             files
                 .remove(&dir.join(STATE))
                 .map_err(|error| failed("Could not clear the restore's progress", error))?;
             let _ = files.remove(&dir.join(ROLLBACK_READY));
-            return Ok(Outcome::None);
+            return Ok(match had_previous {
+                true => Outcome::Missing,
+                false => Outcome::None,
+            });
         }
         _ => {}
     }
@@ -378,7 +409,7 @@ async fn begin(files: &impl Files, dir: &Path, copy_attempts: u32) -> Result<Out
         }
         // The database file has gone and this copy is the only data left:
         // better the books from before the last restore than empty ones.
-        remove_side_files(files, &live)?;
+        set_orphaned_side_files_aside(files, dir)?;
         files
             .rename(&aside, &live)
             .map_err(|error| failed("Could not put the kept copy of your data in place", error))?;
@@ -413,12 +444,11 @@ async fn begin(files: &impl Files, dir: &Path, copy_attempts: u32) -> Result<Out
         files
             .rename(&partial, &aside)
             .map_err(|error| failed("Could not keep a copy of your current data", error))?;
-    } else {
-        // One left by an earlier restore would be taken for this restore's.
-        files
-            .remove(&aside)
-            .map_err(|error| failed("Could not clear a leftover database file", error))?;
     }
+    // With no live database, a copy already set aside is the previous data:
+    // an earlier launch made it and stopped, and the live file has since gone.
+    // It is the only copy there is, so it stays as what a rejection goes back to.
+    let had_previous = had_previous || files.exists(&aside).map_err(uncertain)?;
     files
         .write(
             &dir.join(ROLLBACK_READY),
@@ -437,9 +467,14 @@ async fn begin(files: &impl Files, dir: &Path, copy_attempts: u32) -> Result<Out
             had_previous,
         },
     )?;
-    // SQLite closed the old database cleanly above, so anything still beside
-    // it holds nothing the main file lacks, and must not meet the new file.
-    remove_side_files(files, &live)?;
+    if files.exists(&live).map_err(uncertain)? {
+        // SQLite closed the old database cleanly above, so anything still beside
+        // it holds nothing the main file lacks, and must not meet the new file.
+        remove_side_files(files, &live)?;
+    } else {
+        // Their main file is not there to say what they are worth.
+        set_orphaned_side_files_aside(files, dir)?;
+    }
     files
         .rename(&pending, &live)
         .map_err(|error| failed("Could not move the backup into place", error))?;
@@ -516,7 +551,7 @@ pub struct RestoreLock(tauri::async_runtime::Mutex<()>);
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupRestore {
-    /// `none`, `applied`, `rolledBack`, `abandoned` or `recovered`.
+    /// `none`, `applied`, `rolledBack`, `abandoned`, `recovered` or `missing`.
     outcome: &'static str,
     /// Why the restore was abandoned.
     reason: Option<String>,
@@ -553,6 +588,10 @@ pub async fn begin_restore_at_startup<R: Runtime>(
         },
         Outcome::Recovered => StartupRestore {
             outcome: "recovered",
+            reason: None,
+        },
+        Outcome::Missing => StartupRestore {
+            outcome: "missing",
             reason: None,
         },
     })
@@ -960,7 +999,6 @@ mod tests {
 
         let folder = Folder::new("fresh-reject");
         fs::write(folder.path(PENDING), b"not a database").expect("pending");
-        fs::write(folder.path(ASIDE), b"left by an earlier restore").expect("leftover");
         assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
         // Nothing to go back to, so the unusable file is simply removed.
         assert_eq!(reject(&QUICK, &folder.0), Ok(false));
@@ -1125,8 +1163,53 @@ mod tests {
 
         assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Recovered));
 
-        assert_eq!(folder.names(), [LIVE]);
+        // What the lost database left is kept, intact, in case its main file turns up.
+        let orphaned_wal = "invoice-orphaned.db-wal";
+        assert_eq!(folder.names(), [orphaned_wal, LIVE]);
+        assert_eq!(
+            fs::read(folder.path(orphaned_wal)).expect("read"),
+            b"the lost database's"
+        );
         assert_eq!(notes_in(&folder.path(LIVE)).await, old);
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::None));
+    }
+
+    #[sqlx::test]
+    async fn a_kept_copy_is_never_cleared_to_make_way_for_a_staged_backup() {
+        for with_state in [true, false] {
+            let folder = Folder::new("staged-live-gone");
+            let old = old_database(&folder, Left::Clean).await;
+            stage(&folder).await;
+            // An earlier launch copied the old data aside and stopped before the
+            // swap; then the live file went missing.
+            fs::copy(folder.path(LIVE), folder.path(ASIDE)).expect("kept copy");
+            if with_state {
+                fs::write(folder.path(STATE), "unconfirmed previous").expect("state");
+            }
+            fs::remove_file(folder.path(LIVE)).expect("remove");
+
+            assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+
+            // The kept copy is still there, and rejecting the backup returns to it.
+            assert_eq!(notes_in(&folder.path(ASIDE)).await, old);
+            assert_eq!(reject(&QUICK, &folder.0), Ok(true));
+            assert_eq!(folder.names(), [LIVE]);
+            assert_eq!(notes_in(&folder.path(LIVE)).await, old);
+        }
+    }
+
+    #[sqlx::test]
+    async fn losing_both_databases_mid_restore_is_reported_not_passed_over() {
+        let folder = Folder::new("both-gone");
+        old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+        fs::remove_file(folder.path(LIVE)).expect("remove");
+        fs::remove_file(folder.path(ASIDE)).expect("remove");
+
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Missing));
+
+        assert!(folder.names().is_empty());
         assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::None));
     }
 
