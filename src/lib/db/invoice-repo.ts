@@ -483,9 +483,17 @@ export async function listFinalizedInvoices(db: Db): Promise<InvoiceListItem[]> 
   return rows.map(toInvoiceListItem);
 }
 
+/**
+ * What a history search looks for: the typed text without the "#" that invoice
+ * numbers are shown with, so a number copied as "#3-2026" still finds its invoice.
+ */
+export function invoiceSearchText(query: string): string {
+  return query.trim().replace(/^#\s*/, '');
+}
+
 /** Search finalized and void invoices by number, issue date, client, location, VIN, or inspection #. */
 export async function searchInvoices(db: Db, query: string): Promise<InvoiceListItem[]> {
-  const q = query.trim();
+  const q = invoiceSearchText(query);
   if (!q) return [];
   const like = `%${q}%`;
   const rows = await db.select<InvoiceListRow>(

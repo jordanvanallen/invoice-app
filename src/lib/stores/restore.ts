@@ -2,7 +2,8 @@ import { createTauriDb } from '../db/tauri-adapter';
 import { getDb } from '../db';
 import { validateBackup, type BackupCheck } from '../db/restore';
 import { CANDIDATE_FILE, PENDING_FILE } from '../db/restore-swap';
-import { vacuumIntoSql } from '../db/backup';
+import { writeDatabaseCopy } from '../db/backup';
+import { errorMessage } from '../ui/errorMessage';
 import { getBackupFolder } from './prefs';
 
 /** Let the user pick a .db backup file. Returns its absolute path, or null if cancelled. */
@@ -37,27 +38,44 @@ export async function validateBackupFile(sourcePath: string): Promise<BackupChec
   try {
     return await validateBackup(candidateDb);
   } finally {
-    try { await candidateDb.raw.close(); } catch { /* ignore */ }
+    // Closes the candidate only; the live database stays open.
+    try { await candidateDb.close(); } catch { /* ignore */ }
+  }
+}
+
+export const SAFETY_COPY_FILE = 'invoice-before-restore.db';
+
+/** The copy of the current data could not be written, so nothing was restored. */
+export class SafetyCopyError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'SafetyCopyError';
   }
 }
 
 /**
- * Commit a validated candidate: snapshot the CURRENT data as a safety net,
- * promote the candidate to PENDING_FILE, then relaunch so it is swapped in at
- * startup (clean, no live connection).
+ * Commit a validated candidate: save the CURRENT data as a safety copy, promote
+ * the candidate to PENDING_FILE, then relaunch so it is swapped in at startup
+ * (clean, no live connection).
+ *
+ * If the safety copy cannot be written this throws SafetyCopyError and restores
+ * nothing, because the restore screen promises that copy. The person can then
+ * choose to go ahead anyway (`withoutSafetyCopy`), which is the way out when
+ * the current data is too damaged to copy.
  */
-export async function commitRestore(): Promise<void> {
+export async function commitRestore(options: { withoutSafetyCopy?: boolean } = {}): Promise<void> {
   const { appConfigDir, join, downloadDir } = await import('@tauri-apps/api/path');
-  const { readFile, writeFile, remove } = await import('@tauri-apps/plugin-fs');
+  const { readFile, writeFile, remove, rename } = await import('@tauri-apps/plugin-fs');
 
-  // Safety net: copy current data to invoice-before-restore.db (best effort).
-  try {
-    const db = await getDb();
-    const out = getBackupFolder() || (await downloadDir());
-    const snap = await join(out, 'invoice-before-restore.db');
-    await remove(snap).catch(() => {});
-    await db.execute(vacuumIntoSql(snap));
-  } catch { /* don't block the restore if the snapshot can't be written */ }
+  if (!options.withoutSafetyCopy) {
+    try {
+      const db = await getDb();
+      const out = getBackupFolder() || (await downloadDir());
+      await writeDatabaseCopy(db, { join, remove, rename }, out, SAFETY_COPY_FILE);
+    } catch (error) {
+      throw new SafetyCopyError(errorMessage(error));
+    }
+  }
 
   const dir = await appConfigDir();
   const bytes = await readFile(await join(dir, CANDIDATE_FILE));

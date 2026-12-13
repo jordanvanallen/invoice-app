@@ -17,6 +17,7 @@
     searchInvoices,
     unvoidInvoice,
     type InvoiceListItem,
+    invoiceSearchText,
   } from '$lib/db/invoice-repo';
   import {
     earlierInvoiceInRange,
@@ -117,7 +118,7 @@
     ...rangedFinalized.filter((invoice) => invoice.issueDate.startsWith(`${currentYear}-`)),
   ]));
   const searchedEarlier = $derived.by(() => {
-    const value = query.trim().toLowerCase();
+    const value = invoiceSearchText(query).toLowerCase();
     if (!value) return [];
     return rangedEarlier.filter(
       (invoice) => earlierInvoiceNumber(invoice).includes(value) || invoice.issueDate.includes(value),

@@ -46,6 +46,28 @@ describe('comboboxOptions', () => {
   });
 });
 
+describe('comboboxOptions with preferMatches (expense types)', () => {
+  const types = [{ id: 1, name: 'Fuel' }, { id: 2, name: 'Office supplies' }];
+
+  test('a partial match comes first, so Enter picks it instead of adding the typed text', () => {
+    const r = comboboxOptions(types, 'Fue', { preferMatches: true });
+    expect(r.options).toEqual([
+      { kind: 'entry', id: 1, label: 'Fuel' },
+      { kind: 'add', label: 'Fue' },
+    ]);
+  });
+
+  test('with no match the add row is the only option', () => {
+    expect(comboboxOptions(types, 'Tolls', { preferMatches: true }).options).toEqual([{ kind: 'add', label: 'Tolls' }]);
+  });
+
+  test('an exact match still offers no add row', () => {
+    const r = comboboxOptions(types, 'fuel', { preferMatches: true });
+    expect(r.options).toEqual([{ kind: 'entry', id: 1, label: 'Fuel' }]);
+    expect(r.exactId).toBe(1);
+  });
+});
+
 describe('comboboxPopupState', () => {
   test('closed state exposes no popup targets', () => {
     expect(comboboxPopupState({ inputId: 'client', open: false, optionCount: 2, highlight: 0 }))

@@ -22,7 +22,15 @@
 
 {#if $toast}
   <Toast>
-    <span>✓ Saved <b>{$toast.fileName}</b>{#if !$toast.path} to your Downloads{/if}</span>
+    {#if $toast.failed}
+      <span class="save-err" role="alert">⚠ <b>{$toast.fileName}</b> could not be saved: {$toast.problem}.
+        Choose a different folder in Settings → General → Where PDFs are saved, then download it again.</span>
+    {:else if $toast.problem}
+      <span>✓ Saved <b>{$toast.fileName}</b> to your Downloads.
+        <span class="save-err">Your PDF folder could not be used ({$toast.problem}). Check it in Settings → General.</span></span>
+    {:else}
+      <span>✓ Saved <b>{$toast.fileName}</b>{#if !$toast.path} to your Downloads{/if}</span>
+    {/if}
     {#if $toast.path}
       {@const p = $toast.path}
       <button class="t-act" onclick={() => tryOpen(p)}>Open</button>
@@ -37,6 +45,6 @@
   .t-act { min-height: 40px; padding: 0 var(--sp-4); border: 1px solid var(--accent); background: transparent;
     color: var(--accent); border-radius: var(--r-sm); font-weight: 600; font-size: var(--fs-sm); cursor: pointer; }
   .t-act:hover { background: var(--accent-tint); }
-  .open-err { color: var(--amber-600); font-size: var(--fs-sm); }
+  .open-err, .save-err { color: var(--amber-600); font-size: var(--fs-sm); }
   .t-close { min-height: 40px; min-width: 40px; border: none; background: transparent; color: var(--text-muted); cursor: pointer; font-size: var(--fs-base); }
 </style>

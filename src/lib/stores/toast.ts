@@ -9,7 +9,8 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 export function showSaveToast(r: SaveResult): void {
   toast.set(r);
   if (timer) clearTimeout(timer);
-  timer = setTimeout(() => toast.set(null), 6000);
+  // A save that went somewhere unexpected, or nowhere, stays up long enough to read.
+  timer = setTimeout(() => toast.set(null), r.fellBack && r.problem ? 20000 : 6000);
 }
 
 export function dismissToast(): void {

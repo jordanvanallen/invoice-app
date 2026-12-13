@@ -1,7 +1,8 @@
 import { writable } from 'svelte/store';
 import { getDb } from '../db';
-import { vacuumIntoSql } from '../db/backup';
+import { writeDatabaseCopy } from '../db/backup';
 import { getBackupFolder } from './prefs';
+import { errorMessage } from '../ui/errorMessage';
 
 /** Human-readable time of the last successful backup this session (null = none yet). */
 export const lastBackupAt = writable<string | null>(null);
@@ -22,17 +23,17 @@ function todayStamp(): string {
  * Write a consistent copy of the database (VACUUM INTO) to the backup folder as
  * a DATED file (invoice-backup-YYYY-MM-DD.db) — one per day — and prune to the
  * most recent KEEP_BACKUPS. Rolling history means a single corrupt write can't
- * wipe the last good copy. Best-effort: never throws.
+ * wipe the last good copy, and a failed backup leaves today's earlier file in
+ * place. Best-effort: never throws.
  */
 export async function backupNow(): Promise<boolean> {
   try {
     const { downloadDir, join } = await import('@tauri-apps/api/path');
-    const { remove, readDir } = await import('@tauri-apps/plugin-fs');
+    const { remove, rename, readDir } = await import('@tauri-apps/plugin-fs');
     const dir = getBackupFolder() || (await downloadDir());
-    const path = await join(dir, `invoice-backup-${todayStamp()}.db`);
-    await remove(path).catch(() => {}); // same-day rewrite (VACUUM INTO won't overwrite)
     const db = await getDb();
-    await db.execute(vacuumIntoSql(path));
+    // A same-day backup replaces the earlier one only once the new copy is complete.
+    await writeDatabaseCopy(db, { join, remove, rename }, dir, `invoice-backup-${todayStamp()}.db`);
 
     // Prune older dated backups beyond the keep window (lexical sort == date order).
     try {
@@ -48,7 +49,7 @@ export async function backupNow(): Promise<boolean> {
     return true;
   } catch (e) {
     backupFailed.set(true);
-    backupError.set((e as Error)?.message ?? String(e));
+    backupError.set(errorMessage(e));
     return false;
   }
 }

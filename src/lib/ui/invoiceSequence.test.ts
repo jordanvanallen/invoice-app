@@ -5,6 +5,7 @@ import {
   draftSeqUpdateForPersistence,
   resolveInvoiceSequenceState,
   shouldFillDefaultInvoiceSequence,
+  defaultInvoiceSequence,
 } from './invoiceSequence';
 
 describe('resolveInvoiceSequenceState', () => {
@@ -174,5 +175,45 @@ describe('shouldFillDefaultInvoiceSequence', () => {
     expect(shouldFillDefaultInvoiceSequence('')).toBe(true);
     expect(shouldFillDefaultInvoiceSequence('   ')).toBe(true);
     expect(shouldFillDefaultInvoiceSequence('11')).toBe(false);
+  });
+});
+
+describe('defaultInvoiceSequence', () => {
+  const base = { invoiceId: 7, invoiceYear: 2026, next: 13, auto: null };
+
+  test('fills an empty box with the next number and remembers it as its own suggestion', () => {
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: ' ' })).toEqual({
+      text: '13',
+      auto: { invoiceId: 7, year: 2026, text: '13' },
+    });
+  });
+
+  test('never replaces a number the person typed, in the same year or another', () => {
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: '20' })).toEqual({ text: '20', auto: null });
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: '20', invoiceYear: 2025, next: 3 }))
+      .toEqual({ text: '20', auto: null });
+  });
+
+  test('a reopened draft still showing the next number counts as a suggestion', () => {
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: '13' }).auto)
+      .toEqual({ invoiceId: 7, year: 2026, text: '13' });
+  });
+
+  test('moving the invoice to another year replaces the old year\'s suggestion', () => {
+    // Earlier invoices 1 and 2 exist for 2025, so its next number is 3, not 2026's 13.
+    const auto = { invoiceId: 7, year: 2026, text: '13' };
+    expect(defaultInvoiceSequence({ invoiceSeqText: '13', invoiceId: 7, invoiceYear: 2025, next: 3, auto })).toEqual({
+      text: '3',
+      auto: { invoiceId: 7, year: 2025, text: '3' },
+    });
+    // And back again.
+    expect(defaultInvoiceSequence({
+      invoiceSeqText: '3', invoiceId: 7, invoiceYear: 2026, next: 13, auto: { invoiceId: 7, year: 2025, text: '3' },
+    }).text).toBe('13');
+  });
+
+  test('a suggestion made for another invoice is ignored', () => {
+    const auto = { invoiceId: 6, year: 2026, text: '13' };
+    expect(defaultInvoiceSequence({ invoiceSeqText: '13', invoiceId: 7, invoiceYear: 2025, next: 3, auto }).text).toBe('13');
   });
 });

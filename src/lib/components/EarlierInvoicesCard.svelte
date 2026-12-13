@@ -56,6 +56,8 @@
   let saving = $state(false);
   let attempted = $state(false);
   let saveError = $state('');
+  /** The rows as they were when `saveError` was set; the message goes once they change. */
+  let saveErrorRows = $state('');
   let savedNote = $state('');
   let leaveBlocked = $state(false);
   /** Recalculate every row's HST at the current rate on the next save. */
@@ -175,10 +177,7 @@
     attempted = true;
     saveError = '';
     savedNote = '';
-    if (checked.problems.length > 0) {
-      saveError = checked.problems[0].message;
-      return;
-    }
+    if (checked.problems.length > 0) return; // shown from `checked`, so it clears as the rows are fixed
     saving = true;
     try {
       const result = await saveEarlierInvoices(await getDb(), year, checked.entries, taxRateBp, { retaxAll: retax });
@@ -189,6 +188,7 @@
       await onSaved();
     } catch (error) {
       saveError = `Couldn't save: ${errorMessage(error)}`;
+      saveErrorRows = JSON.stringify(rows);
     } finally {
       saving = false;
     }
@@ -264,20 +264,23 @@
           <button type="button" class="plain" onclick={() => (retax = true)}>Recalculate HST for every row</button>
         </p>
       {/if}
-      <div class="grid" role="table" aria-label={`Earlier invoices for ${year}`}>
-        <div class="line head" role="row">
-          <span role="columnheader">Invoice #</span>
-          <span role="columnheader">Date (optional)</span>
-          <span role="columnheader">Amount before tax</span>
-          <span role="columnheader" class="right">{taxLabel}</span>
-          <span role="columnheader" class="right">Total</span>
+      <!-- Groups, not ARIA table roles: with the date picker's modal dialog inside a table cell,
+           the Mac webview exposed nothing of the open calendar to assistive technology. The
+           column headings are for the eye only, since every control and figure names itself. -->
+      <div class="grid" role="group" aria-label={`Earlier invoices for ${year}`}>
+        <div class="line head" aria-hidden="true">
+          <span>Invoice #</span>
+          <span>Date (optional)</span>
+          <span>Amount before tax</span>
+          <span class="right">{taxLabel}</span>
+          <span class="right">Total</span>
         </div>
         {#each rows as row, index (row.seq)}
           {@const amount = amounts[index]}
           {@const messages = rowMessages(row)}
-          <div class="line" role="row">
-            <span class="number" role="cell">#{row.seq}-{year}</span>
-            <span class="date" role="cell">
+          <div class="line" role="group" aria-label={`Invoice ${row.seq}-${year}`}>
+            <span class="number" aria-hidden="true">#{row.seq}-{year}</span>
+            <span class="date">
               <span class="mobile-label">Date (optional)</span>
               <DatePicker bind:value={row.issueDate} ariaLabel={`Date of invoice ${row.seq} (optional)`} block />
               {#if row.issueDate}
@@ -285,7 +288,7 @@
                   aria-label={`Clear the date of invoice ${row.seq}`} onclick={() => (row.issueDate = '')}>✕</button>
               {/if}
             </span>
-            <span class="amount" role="cell">
+            <span class="amount">
               <span class="mobile-label">Amount before tax</span>
               <span class="money" class:bad={earlierGridAmount(row.amountText) === 'invalid'}>
                 <span>$</span>
@@ -294,24 +297,24 @@
                   bind:value={row.amountText} onblur={() => normalizeAmount(row)} />
               </span>
             </span>
-            <span class="calc tnum" role="cell">
-              <span class="mobile-label">{taxLabel}</span>{amount ? formatDollars(amount.taxCents) : '—'}
+            <span class="calc tnum">
+              <span class="mobile-label spoken">{taxLabel}</span>{amount ? formatDollars(amount.taxCents) : '—'}
             </span>
-            <span class="calc total tnum" role="cell">
-              <span class="mobile-label">Total</span>{amount ? formatDollars(amount.totalCents) : '—'}
+            <span class="calc total tnum">
+              <span class="mobile-label spoken">Total</span>{amount ? formatDollars(amount.totalCents) : '—'}
             </span>
             {#if messages.length}
-              <div class="warns" role="cell">{#each messages as message}<span>⚠ {message}</span>{/each}</div>
+              <div class="warns">{#each messages as message}<span>⚠ {message}</span>{/each}</div>
             {/if}
           </div>
         {/each}
-        <div class="line foot" role="row">
-          <span role="cell" class="foot-label">
+        <div class="line foot" role="group" aria-label="Totals">
+          <span class="foot-label">
             {totals.count} earlier {totals.count === 1 ? 'invoice' : 'invoices'}
           </span>
-          <span role="cell" class="right tnum"><span class="mobile-label">Before tax</span>{formatDollars(totals.subtotalCents)}</span>
-          <span role="cell" class="right tnum"><span class="mobile-label">HST</span>{formatDollars(totals.taxCents)}</span>
-          <span role="cell" class="right tnum"><span class="mobile-label">Total</span>{formatDollars(totals.totalCents)}</span>
+          <span class="right tnum"><span class="mobile-label spoken">Before tax</span>{formatDollars(totals.subtotalCents)}</span>
+          <span class="right tnum"><span class="mobile-label spoken">HST</span>{formatDollars(totals.taxCents)}</span>
+          <span class="right tnum"><span class="mobile-label spoken">Total</span>{formatDollars(totals.totalCents)}</span>
         </div>
       </div>
       {#if limit === null}
@@ -324,7 +327,11 @@
         {#if leaveBlocked && dirty}
           <p class="error" role="alert">You have unsaved earlier invoices. Save them or discard the changes first.</p>
         {/if}
-        {#if saveError}<p class="error" role="alert">{saveError}</p>{/if}
+        {#if attempted && checked.problems.length > 0}
+          <p class="error" role="alert">{checked.problems[0].message}</p>
+        {:else if saveError && JSON.stringify(rows) === saveErrorRows}
+          <p class="error" role="alert">{saveError}</p>
+        {/if}
         {#if savedNote && !dirty}<p class="ok" role="status">{savedNote}</p>{/if}
         {#if missing.length > 0}
           <p class="muted">Still to enter: {formatInvoiceNumberList(missing)}</p>
@@ -375,6 +382,8 @@
   .foot-label { grid-column: 1 / 3; }
   .rate-note { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); flex-wrap: wrap; margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); background: var(--amber-50); border-radius: var(--r-md); font-size: var(--fs-sm); }
   .mobile-label { display: none; }
+  /* Hidden from the eye in the wide layout, where the column heading does the job, but still read out. */
+  .mobile-label.spoken { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .add { width: 100%; min-height: 48px; margin-top: var(--sp-2); border: 1px dashed var(--border-strong); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--accent-strong); font-size: var(--fs-base); font-weight: 600; cursor: pointer; }
   .add:hover { background: var(--accent-tint); }
   footer { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--border); }
@@ -393,7 +402,7 @@
     .line.head { display: none; }
     .line, .line.foot { grid-template-columns: 1fr 1fr; }
     .number, .date, .amount, .foot-label { grid-column: 1 / -1; }
-    .mobile-label { display: block; color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 600; }
+    .mobile-label, .mobile-label.spoken { display: block; position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 600; }
     .calc, .right { text-align: left; }
   }
 </style>

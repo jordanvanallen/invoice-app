@@ -26,6 +26,7 @@
     onEdited = () => {},
     ariaLabel = '',
     placeholder = '',
+    preferMatches = false,
   }: {
     label: string;
     entries?: { id: number; name: string }[];
@@ -42,6 +43,8 @@
     /** Accessible name when there is no visible `label`. */
     ariaLabel?: string;
     placeholder?: string;
+    /** List matches before the Add row, so Enter picks a match instead of adding what was typed. */
+    preferMatches?: boolean;
   } = $props();
 
   let open = $state(false);
@@ -52,7 +55,7 @@
   let status = $state('');
   let statusError = $state(false);
 
-  const result = $derived(comboboxOptions(entries, text));
+  const result = $derived(comboboxOptions(entries, text, { preferMatches }));
   const options = $derived(result.options);
   const popup = $derived(comboboxPopupState({ inputId, open, optionCount: options.length, highlight }));
   const unlinked = $derived(selectedId === null && text.trim() !== '');

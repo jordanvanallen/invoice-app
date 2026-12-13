@@ -1,7 +1,8 @@
 import { test, expect, describe } from 'vitest';
 import { createSqlJsDb } from './sqljs-adapter';
 import { runMigrations } from './migrate';
-import { vacuumIntoSql, INTEGRITY_CHECK_SQL, escapeSqlitePath } from './backup';
+import { readFileSync } from 'node:fs';
+import { vacuumIntoSql, INTEGRITY_CHECK_SQL, escapeSqlitePath, writeDatabaseCopy, partialCopyName } from './backup';
 
 describe('backup helpers', () => {
   test('escapeSqlitePath doubles single quotes', () => {
@@ -17,5 +18,115 @@ describe('backup helpers', () => {
     await runMigrations(db);
     const rows = await db.select<{ integrity_check: string }>(INTEGRITY_CHECK_SQL);
     expect(rows[0].integrity_check).toBe('ok');
+  });
+});
+
+/** An in-memory folder: VACUUM INTO creates a file, and refuses to overwrite one. */
+function fakeFolder(initial: string[] = []) {
+  const files = new Set(initial);
+  const log: string[] = [];
+  let failVacuum = false;
+  let failFirstRename = false;
+  return {
+    files,
+    log,
+    failVacuum: () => { failVacuum = true; },
+    failFirstRename: () => { failFirstRename = true; },
+    db: {
+      async execute(sql: string) {
+        const path = /^VACUUM INTO '(.*)'$/.exec(sql)?.[1];
+        if (!path) throw new Error(`unexpected SQL: ${sql}`);
+        log.push(`vacuum ${path}`);
+        if (failVacuum) throw new Error('attempted to acquire a connection on a closed pool');
+        if (files.has(path)) throw new Error('output file already exists');
+        files.add(path);
+      },
+    },
+    ops: {
+      join: async (dir: string, name: string) => `${dir}/${name}`,
+      remove: async (path: string) => {
+        log.push(`remove ${path}`);
+        if (!files.delete(path)) throw new Error('no such file');
+      },
+      rename: async (from: string, to: string) => {
+        log.push(`rename ${from} -> ${to}`);
+        if (failFirstRename) { failFirstRename = false; throw new Error('destination exists'); }
+        if (!files.delete(from)) throw new Error('no such file');
+        files.add(to);
+      },
+    },
+  };
+}
+
+describe('writeDatabaseCopy', () => {
+  const name = 'invoice-backup-2026-12-13.db';
+  const path = `/backups/${name}`;
+  const partial = '/backups/invoice-backup-2026-12-13.partial.db';
+
+  test('the in-progress name is not picked up as a dated backup', () => {
+    expect(partialCopyName(name)).toBe('invoice-backup-2026-12-13.partial.db');
+    expect(partialCopyName(name)).not.toMatch(/^invoice-backup-\d{4}-\d{2}-\d{2}\.db$/);
+  });
+
+  test('writes the copy under a temporary name, then moves it into place', async () => {
+    const folder = fakeFolder();
+    await expect(writeDatabaseCopy(folder.db, folder.ops, '/backups', name)).resolves.toBe(path);
+    expect([...folder.files]).toEqual([path]);
+    expect(folder.log).toEqual([`remove ${partial}`, `vacuum ${partial}`, `rename ${partial} -> ${path}`]);
+  });
+
+  test('replaces an existing file of the same name', async () => {
+    const folder = fakeFolder([path]);
+    await writeDatabaseCopy(folder.db, folder.ops, '/backups', name);
+    expect([...folder.files]).toEqual([path]);
+    expect(folder.log).not.toContain(`remove ${path}`);
+  });
+
+  test('keeps the existing file when the copy fails', async () => {
+    const folder = fakeFolder([path]);
+    folder.failVacuum();
+    await expect(writeDatabaseCopy(folder.db, folder.ops, '/backups', name)).rejects.toThrow('closed pool');
+    expect([...folder.files]).toEqual([path]);
+    expect(folder.log).not.toContain(`remove ${path}`);
+  });
+
+  test('clears a leftover in-progress file from an interrupted copy', async () => {
+    const folder = fakeFolder([partial]);
+    await writeDatabaseCopy(folder.db, folder.ops, '/backups', name);
+    expect([...folder.files]).toEqual([path]);
+  });
+
+  test('removes the old file only after the new copy is complete when rename will not overwrite', async () => {
+    const folder = fakeFolder([path]);
+    folder.failFirstRename();
+    await writeDatabaseCopy(folder.db, folder.ops, '/backups', name);
+    expect([...folder.files]).toEqual([path]);
+    expect(folder.log.indexOf(`remove ${path}`)).toBeGreaterThan(folder.log.indexOf(`vacuum ${partial}`));
+  });
+});
+
+describe('closing a database', () => {
+  // tauri-plugin-sql's close() with no name closes EVERY open database. Checking
+  // a backup file opens a second database; closing it that way shut down the
+  // live one, so the safety copy before a restore silently failed.
+  const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
+
+  test('the adapter closes only its own database', () => {
+    const adapter = source('./tauri-adapter.ts');
+    expect(adapter).toContain('await raw.close(dbFile);');
+    expect(adapter).not.toMatch(/\.close\(\s*\)/);
+  });
+
+  test('checking a backup closes the candidate through the adapter', () => {
+    const restore = source('../stores/restore.ts');
+    expect(restore).toContain('await candidateDb.close();');
+    expect(restore).not.toContain('.raw.');
+  });
+
+  test('a failed safety copy stops the restore unless the person chooses to continue', () => {
+    const restore = source('../stores/restore.ts');
+    expect(restore).toContain('throw new SafetyCopyError(errorMessage(error));');
+    expect(restore.indexOf('throw new SafetyCopyError')).toBeLessThan(restore.indexOf('PENDING_FILE), bytes'));
+    expect(source('../components/RestoreBackup.svelte')).toContain("step = e instanceof SafetyCopyError ? 'no-copy' : 'error';");
   });
 });

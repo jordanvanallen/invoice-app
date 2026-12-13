@@ -1,10 +1,95 @@
 const ROOT_CLASS = 'print-root';
 const BODY_CLASS = 'has-print-root';
+const MEASURING_CLASS = 'measuring';
 
 /** Remove the copy left for printing, if any. Safe to call at any time. */
 export function clearPrintRoot(doc: Document = document): void {
   doc.querySelectorAll(`body > .${ROOT_CLASS}`).forEach((node) => node.remove());
   doc.body.classList.remove(BODY_CLASS);
+}
+
+/**
+ * True for the WebKit webviews (the Mac app and Linux), false for the Windows
+ * webview, which reports itself as Chrome/Edge as well as AppleWebKit.
+ */
+export function isWebKitEngine(userAgent: string): boolean {
+  return /AppleWebKit/.test(userAgent) && !/Chrome|Chromium|Edg\//.test(userAgent);
+}
+
+/** A table this short is kept on one page with its heading rather than split. */
+const KEEP_WHOLE_ROWS = 8;
+
+/**
+ * WebKit ignores `break-inside: avoid` on table rows: at the end of a page it
+ * prints the first lines of a long cell and carries the rest of the row to the
+ * next page. It does keep a block-level table together, so each row of the
+ * copy becomes a one-row table of its own, with the widths its columns had in
+ * the real table so that the rows still line up.
+ * A heading also moves into one block with the first rows of its table, so it
+ * is never left alone at the foot of a page.
+ *
+ * Works on the copy under `.print-root` only. Any table it cannot measure is
+ * left as an ordinary table.
+ */
+export function keepRowsWhole(root: HTMLElement): void {
+  const doc = root.ownerDocument;
+  root.classList.add(MEASURING_CLASS); // laid out off screen at paper width
+  try {
+    const measured = new Map<HTMLTableElement, Array<number | null>>();
+    for (const table of Array.from(root.querySelectorAll('table'))) {
+      const widths = fixedColumnWidths(table);
+      if (widths) measured.set(table, widths);
+    }
+    for (const [table, widths] of measured) {
+      const rows = Array.from(table.rows);
+      for (const tableRow of rows) {
+        tableRow.classList.add('print-row');
+        let column = 0;
+        for (const tableCell of Array.from(tableRow.cells)) {
+          const width = tableCell.colSpan === 1 ? widths[column] : null;
+          if (width !== null && width !== undefined) tableCell.style.width = `${width}px`;
+          column += tableCell.colSpan;
+        }
+      }
+      table.classList.add('print-rows');
+
+      const wrapper = table.parentElement;
+      if (!wrapper?.parentElement) continue;
+      const keep = doc.createElement('div');
+      keep.className = 'print-keep';
+      wrapper.parentElement.insertBefore(keep, wrapper);
+      const heading = keep.previousElementSibling;
+      if (heading?.tagName === 'H3') keep.appendChild(heading);
+      const bodyRows = rows.filter((tableRow) => tableRow.parentElement?.tagName !== 'THEAD');
+      if (bodyRows.length <= KEEP_WHOLE_ROWS) {
+        keep.appendChild(wrapper);
+      } else {
+        const first = rows.slice(0, rows.length - bodyRows.length + 2);
+        for (const tableRow of first) keep.appendChild(tableRow);
+      }
+    }
+  } finally {
+    root.classList.remove(MEASURING_CLASS);
+  }
+}
+
+/**
+ * The rendered width of each content-width column of a table, and null for a
+ * column that takes the space left over. Null for the whole table when it
+ * cannot be measured.
+ */
+function fixedColumnWidths(table: HTMLTableElement): Array<number | null> | null {
+  const columns = Array.from(table.querySelectorAll('colgroup > col'));
+  const reference = Array.from(table.rows).find((tableRow) => (
+    tableRow.cells.length === columns.length && Array.from(tableRow.cells).every((tableCell) => tableCell.colSpan === 1)
+  ));
+  if (columns.length === 0 || !reference) return null;
+  const widths = Array.from(reference.cells).map((tableCell) => tableCell.getBoundingClientRect().width);
+  if (widths.some((width) => !(width > 0))) return null;
+  // A table with no flexible column lets its first column take the slack.
+  const flexible = columns.map((column) => column.classList.contains('fill'));
+  if (!flexible.some(Boolean)) flexible[0] = true;
+  return widths.map((width, index) => (flexible[index] ? null : Math.ceil(width)));
 }
 
 /**
@@ -28,6 +113,13 @@ export async function printElement(element: HTMLElement, win: Window = window): 
   root.appendChild(element.cloneNode(true));
   doc.body.appendChild(root);
   doc.body.classList.add(BODY_CLASS);
+  if (isWebKitEngine(win.navigator.userAgent)) {
+    try {
+      keepRowsWhole(root);
+    } catch {
+      // Print the tables as they are rather than not print at all.
+    }
+  }
   win.addEventListener('afterprint', () => clearPrintRoot(doc), { once: true });
   try {
     await (win.print() as unknown);

@@ -129,7 +129,7 @@ Use **Approvers** in the sidebar to rename, hide, or remove names. Names used on
 
 Once locked, the invoice becomes a permanent record. You can always reprint it from History.
 
-> Where do PDFs go? By default your **Downloads** folder, filed in a folder for each year (for example `2026-invoices`). You can change this in **Settings → General → Where PDFs are saved**; the same folder holds your expense and mileage report PDFs.
+> Where do PDFs go? By default your **Downloads** folder, filed in a folder for each year (for example `2026-invoices`). You can change this in **Settings → General → Where PDFs are saved**; the same folder holds your expense and mileage report PDFs. Choose an ordinary folder inside your home folder (Documents, Dropbox, OneDrive and so on).
 
 ### Create an expense report
 
@@ -221,7 +221,7 @@ Open **Reports → Year‑End Report** for one document to send to your accounta
 
 - **Summary only** gives a single page: invoices issued, income before tax, HST collected, total billed, expenses by section and type, and income less expenses.
 - **Full detail** adds a list of **every invoice**, **income by client**, **every expense** grouped by section and type (with its date, description, and report number), and the **kilometres** from your mileage reports. Tick or untick each part to include just what your accountant wants.
-- **Download PDF** saves it in a `year-end-reports` folder inside your PDF folder. **Print** prints the same pages you see on screen.
+- **Download PDF** saves it in a `year-end-reports` folder inside your PDF folder. **Print** prints the same report. For a long report to send to your accountant, the PDF is the better copy: its pages are numbered and every page of a long list repeats the column headings.
 
 The report counts finalized invoices by their invoice date and finalized expense and mileage reports by their report date. Cancelled invoices and reports are left out. If some invoice numbers before your first in‑app invoice are not recorded, the report says so and offers a button to add them as earlier invoices.
 
@@ -253,7 +253,7 @@ Invoice Maker protects your data automatically:
 
 - A full backup is saved **every time you lock an invoice, expense report, or mileage report**, as a dated file (`invoice-backup-YYYY-MM-DD.db`). The 14 most recent are kept.
 - You can back up any time from **Settings → Backups → Back up now**. The last backup time shows at the bottom of the left menu.
-- To bring back your data from a backup — for example on a new computer — use **Settings → Backups → Restore from a backup**. The app checks the file first, shows what it contains (including how many invoices, expense reports, and mileage reports were locked), and saves a copy of your current data before replacing it.
+- To bring back your data from a backup — for example on a new computer — use **Settings → Backups → Restore from a backup**. The app checks the file first and shows what it contains (including how many invoices, expense reports, and mileage reports were locked). Before replacing anything it saves a copy of your current data as `invoice-before-restore.db` in your backups folder. If that copy cannot be saved, the app stops and tells you why; you can fix the folder and try again, or choose to restore without a copy.
 
 **Strongly recommended:** set **Settings → Backups → Where backups are saved** (and, if you like, **Settings → General → Where PDFs are saved** for PDFs) to a **Dropbox**, **OneDrive**, or **Google Drive** folder. Then your backups and PDFs are copied off your computer automatically — so you’re safe even if the PC fails.
 
@@ -294,7 +294,7 @@ And in **Settings → Backups**: where backups are saved, **Back up now**, and *
 | **“Windows protected your PC” when installing** | Click **More info → Run anyway**. Normal for new apps. |
 | **Mac says the developer cannot be verified or Apple cannot check the app** | After copying the official release to **Applications** and trying to open it, use **System Settings → Privacy & Security → Open Anyway**. See **Stage 1 → macOS**. |
 | **Mac says v0.3.2 is damaged** | Download the v0.3.3 or newer universal DMG from the official Releases page and replace the old app using **Stage 1 → macOS**. |
-| **My PDF didn’t appear** | Check the folder shown in the save message, or **Settings → General → Where PDFs are saved → Open this folder**. |
+| **My PDF didn’t appear** | Check the folder shown in the save message, or **Settings → General → Where PDFs are saved → Open this folder**. If your PDF folder cannot be used (for example it was moved, or is on a drive that is not connected), the app saves the PDF in **Downloads** instead and the save message says so. |
 | **“Date is outside the billing period” warning** | Just informational — it won’t stop you saving or finalizing. |
 | **Lock & Save says a VIN or inspection # was already billed** | Each completed inspection can be billed once. The note names the invoice that has it; fix the row, or cancel that invoice first if it was the mistake. No‑shows never cause this. |
 | **I cancelled an invoice by accident** | **Invoices → History** → red **Cancelled invoices** button → **Restore**. |

@@ -29,7 +29,8 @@
     draftSeqForPersistence,
     draftSeqUpdateForPersistence,
     resolveInvoiceSequenceState,
-    shouldFillDefaultInvoiceSequence,
+    defaultInvoiceSequence,
+    type AutoInvoiceSequence,
   } from '$lib/ui/invoiceSequence';
   import {
     createAutosaveController,
@@ -245,6 +246,8 @@
   );
 
   let seqRefreshRequest = 0;
+  // Not reactive: only the number refresh below reads and writes it.
+  let autoSeq: AutoInvoiceSequence | null = null;
   const seqState = $derived(resolveInvoiceSequenceState({
     invoiceSeqText,
     invoiceYear: invoiceYear(),
@@ -283,9 +286,11 @@
       takenSequences = taken;
       earlierThrough = earlierCeiling;
       takenSequencesYear = yr;
-      if (shouldFillDefaultInvoiceSequence(invoiceSeqText)) {
-        invoiceSeqText = String(next);
-      }
+      const filled = defaultInvoiceSequence({
+        invoiceSeqText, invoiceId: currentInvoiceId, invoiceYear: yr, next, auto: autoSeq,
+      });
+      autoSeq = filled.auto;
+      if (filled.text !== invoiceSeqText) invoiceSeqText = filled.text;
     });
     return () => {
       cancelled = true;

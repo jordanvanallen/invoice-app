@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { pickBackupFile, validateBackupFile, commitRestore, discardCandidate } from '$lib/stores/restore';
+  import { pickBackupFile, validateBackupFile, commitRestore, discardCandidate, SafetyCopyError } from '$lib/stores/restore';
+  import { errorMessage } from '$lib/ui/errorMessage';
   import type { BackupSummary } from '$lib/db/restore';
 
-  type Step = 'idle' | 'checking' | 'review' | 'error' | 'applying';
+  type Step = 'idle' | 'checking' | 'review' | 'no-copy' | 'error' | 'applying';
   let step = $state<Step>('idle');
   let errorMsg = $state('');
   let summary = $state<BackupSummary | null>(null);
@@ -32,7 +33,7 @@
       ack = false; typed = '';
       step = 'review';
     } catch (e) {
-      errorMsg = (e as Error)?.message ?? String(e);
+      errorMsg = errorMessage(e);
       step = 'error';
       await discardCandidate();
     }
@@ -43,14 +44,17 @@
     reset();
   }
 
-  async function apply() {
+  async function apply(withoutSafetyCopy = false) {
     if (!canApply) return;
     step = 'applying';
     try {
-      await commitRestore(); // relaunches the app on success
+      await commitRestore({ withoutSafetyCopy }); // relaunches the app on success
     } catch (e) {
-      errorMsg = (e as Error)?.message ?? String(e);
-      step = 'error';
+      errorMsg = errorMessage(e);
+      // Nothing has been replaced yet. Without the safety copy, restoring is
+      // the person's call, so ask instead of going ahead or giving up.
+      step = e instanceof SafetyCopyError ? 'no-copy' : 'error';
+      if (step === 'error') await discardCandidate();
     }
   }
 </script>
@@ -79,7 +83,7 @@
         <li><span>Finalized mileage reports</span><b>{summary.mileageReportCount}</b></li>
         <li><span>Latest mileage report</span><b>{summary.latestMileageReportDate ?? '—'}</b></li>
       </ul>
-      <p class="warn">This will <b>replace everything currently in the app</b> and can't be undone. Your current data is saved to <b>invoice-before-restore.db</b> first, just in case.</p>
+      <p class="warn">This will <b>replace everything currently in the app</b> and can't be undone. Your current data is saved to <b>invoice-before-restore.db</b> in your backups folder first, just in case.</p>
 
       <label class="check">
         <input type="checkbox" bind:checked={ack} />
@@ -93,7 +97,18 @@
 
       <div class="seg">
         <button onclick={cancel}>Cancel</button>
-        <button class="danger" disabled={!canApply} onclick={apply}>Restore and restart</button>
+        <button class="danger" disabled={!canApply} onclick={() => apply()}>Restore and restart</button>
+      </div>
+    </div>
+
+  {:else if step === 'no-copy'}
+    <div class="panel" role="alert">
+      <h3>Your current data could not be copied first</h3>
+      <p class="err">⚠ The app could not save <b>invoice-before-restore.db</b> to your backups folder: {errorMsg}</p>
+      <p class="warn">Nothing has been replaced. If you restore now, the data currently in the app is gone for good. To keep a copy, cancel, check that your backups folder exists and can be written to, and try again.</p>
+      <div class="seg">
+        <button onclick={cancel}>Cancel</button>
+        <button class="danger" onclick={() => apply(true)}>Restore without a copy</button>
       </div>
     </div>
 

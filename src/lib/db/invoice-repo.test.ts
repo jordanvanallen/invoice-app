@@ -1425,6 +1425,10 @@ describe('searchInvoices + loadBilledHistory', () => {
     expect((await searchInvoices(db, '1-2026')).length).toBe(1);
     expect((await searchInvoices(db, 'nope')).length).toBe(0);
     expect((await searchInvoices(db, '   ')).length).toBe(0);
+    // The number as History shows it, with its # prefix.
+    expect((await searchInvoices(db, '#1-2026')).length).toBe(1);
+    expect((await searchInvoices(db, ' # 1-2026 ')).length).toBe(1);
+    expect((await searchInvoices(db, '#')).length).toBe(0);
   });
 
   test('loadBilledHistory maps finalized VINs/inspection #s to invoice number; drafts excluded', async () => {

@@ -36,6 +36,53 @@ export function shouldFillDefaultInvoiceSequence(invoiceSeqText: string): boolea
   return !invoiceSeqText.trim();
 }
 
+/** The number the app last put in the invoice number box by itself, and for which invoice and year. */
+export interface AutoInvoiceSequence {
+  invoiceId: number;
+  year: number;
+  text: string;
+}
+
+interface DefaultInvoiceSequenceArgs {
+  invoiceSeqText: string;
+  invoiceId: number;
+  invoiceYear: number;
+  /** The next free number for `invoiceYear`. */
+  next: number;
+  /** What the app filled in last time, if it did. */
+  auto: AutoInvoiceSequence | null;
+}
+
+/**
+ * The text for the invoice number box once the next free number for the
+ * invoice's year is known, and whether that text is the app's own suggestion.
+ *
+ * An empty box gets the next number. So does a box still holding the app's
+ * suggestion for a DIFFERENT year: when the invoice date moves to another year
+ * the old year's number means nothing there (it would skip numbers, or land on
+ * numbers kept for earlier invoices). A number the person typed is never replaced.
+ */
+export function defaultInvoiceSequence({
+  invoiceSeqText,
+  invoiceId,
+  invoiceYear,
+  next,
+  auto,
+}: DefaultInvoiceSequenceArgs): { text: string; auto: AutoInvoiceSequence | null } {
+  const current = invoiceSeqText.trim();
+  const suggestion = String(next);
+  const staleSuggestion = auto !== null
+    && auto.invoiceId === invoiceId
+    && auto.year !== invoiceYear
+    && auto.text === current;
+  const text = shouldFillDefaultInvoiceSequence(invoiceSeqText) || staleSuggestion ? suggestion : invoiceSeqText;
+  return {
+    text,
+    // A reopened draft that still shows the next free number counts as a suggestion too.
+    auto: text.trim() === suggestion ? { invoiceId, year: invoiceYear, text: suggestion } : null,
+  };
+}
+
 interface ResolveInvoiceSequenceArgs {
   invoiceSeqText: string;
   invoiceYear: number;

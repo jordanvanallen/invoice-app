@@ -12,6 +12,7 @@ import { buildMileageDoc } from './mileageDoc';
 import { getInvoiceFolder } from '../stores/prefs';
 import type { ReportDoc } from '../report/reportDoc';
 import { buildReportPdf } from './reportPdf';
+import { errorMessage } from '../ui/errorMessage';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // pdfmake 0.3's vfs_fonts module IS the font map (keys are 'Roboto-Regular.ttf' …),
@@ -26,36 +27,66 @@ async function docBytes(doc: unknown): Promise<Uint8Array> {
 
 export interface SaveResult {
   fileName: string;
-  /** Absolute path when saved natively; null when we fell back to a browser download. */
+  /** Absolute path of the saved file; null when it went through a browser download or was not saved. */
   path: string | null;
+  /** True when the file is not in the chosen PDF folder: it went to Downloads instead, or nowhere. */
   fellBack: boolean;
+  /** Why the chosen PDF folder could not be used. Set whenever the app had to fall back. */
+  problem?: string;
+  /** True when the PDF was not saved anywhere. */
+  failed?: boolean;
 }
 
 /**
  * Save a pdfmake doc into the invoice folder (Downloads by default), optionally
  * inside a subfolder (created if needed) so files stay organized — e.g. invoices
- * filed under `2026-invoices/`. Falls back to the webview downloader on failure.
+ * filed under `2026-invoices/`.
+ *
+ * If the chosen folder cannot be written (moved, unplugged, or somewhere the
+ * app is not allowed to write) the file goes to Downloads instead and the
+ * result says why. If that fails too the result is marked `failed`; the caller
+ * shows it. The webview's own downloader is only used outside the desktop app:
+ * inside it, the Mac webview stalls the whole window on a download.
  */
 async function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): Promise<SaveResult> {
   const bytes = await docBytes(doc);
+  const [{ downloadDir, join }, { writeFile, mkdir }] = await Promise.all([
+    import('@tauri-apps/api/path'),
+    import('@tauri-apps/plugin-fs'),
+  ]);
+
+  let downloads: string;
   try {
-    const [{ downloadDir, join }, { writeFile, mkdir }] = await Promise.all([
-      import('@tauri-apps/api/path'),
-      import('@tauri-apps/plugin-fs'),
-    ]);
-    const base = getInvoiceFolder() || (await downloadDir());
+    downloads = await downloadDir();
+  } catch {
+    // Not running in the desktop app (a browser preview): use the browser's download.
+    try {
+      await (pdfMake.createPdf(doc as TDocumentDefinitions) as any).download(fileName);
+    } catch { /* ignore */ }
+    return { fileName, path: null, fellBack: true };
+  }
+
+  const writeUnder = async (base: string): Promise<string> => {
     const dir = subFolder ? await join(base, subFolder) : base;
     if (subFolder) {
       try { await mkdir(dir, { recursive: true }); } catch { /* already exists */ }
     }
     const path = await join(dir, fileName);
     await writeFile(path, bytes);
-    return { fileName, path, fellBack: false };
-  } catch {
-    try {
-      await (pdfMake.createPdf(doc as TDocumentDefinitions) as any).download(fileName);
-    } catch { /* ignore */ }
-    return { fileName, path: null, fellBack: true };
+    return path;
+  };
+
+  const chosen = getInvoiceFolder();
+  try {
+    return { fileName, path: await writeUnder(chosen || downloads), fellBack: false };
+  } catch (error) {
+    const problem = errorMessage(error);
+    if (chosen) {
+      try {
+        return { fileName, path: await writeUnder(downloads), fellBack: true, problem };
+      } catch { /* report the first failure below */ }
+    }
+    return { fileName, path: null, fellBack: true, problem, failed: true };
   }
 }
 

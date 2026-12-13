@@ -5,6 +5,8 @@ const fsCalls = vi.hoisted(() => ({
   mkdir: [] as Array<[string, unknown]>,
   writes: [] as Array<{ path: string; bytes: Uint8Array }>,
   invoiceFolder: '',
+  /** Writes under a folder starting with one of these are refused. */
+  refuse: [] as string[],
 }));
 
 vi.mock('@tauri-apps/api/path', () => ({
@@ -13,7 +15,10 @@ vi.mock('@tauri-apps/api/path', () => ({
 }));
 vi.mock('@tauri-apps/plugin-fs', () => ({
   mkdir: async (path: string, options: unknown) => { fsCalls.mkdir.push([path, options]); },
-  writeFile: async (path: string, bytes: Uint8Array) => { fsCalls.writes.push({ path, bytes }); },
+  writeFile: async (path: string, bytes: Uint8Array) => {
+    if (fsCalls.refuse.some((prefix) => path.startsWith(prefix))) throw 'forbidden path: ' + path;
+    fsCalls.writes.push({ path, bytes });
+  },
 }));
 vi.mock('../stores/prefs', () => ({ getInvoiceFolder: () => fsCalls.invoiceFolder }));
 
@@ -36,6 +41,37 @@ describe('saveMileagePdf', () => {
     fsCalls.mkdir.length = 0;
     fsCalls.writes.length = 0;
     fsCalls.invoiceFolder = '';
+    fsCalls.refuse = [];
+  });
+
+  test('saves to Downloads and says why when the chosen PDF folder cannot be written', async () => {
+    fsCalls.invoiceFolder = '/home/me/.hidden/pdfs';
+    fsCalls.refuse = ['/home/me/.hidden'];
+
+    const result = await saveMileagePdf(snapshot());
+
+    expect(result).toEqual({
+      fileName: 'Mileage-Report-3-2026.pdf',
+      path: '/home/me/Downloads/2026-mileage/Mileage-Report-3-2026.pdf',
+      fellBack: true,
+      problem: 'forbidden path: /home/me/.hidden/pdfs/2026-mileage/Mileage-Report-3-2026.pdf',
+    });
+    expect(fsCalls.writes.map((write) => write.path)).toEqual([result.path]);
+  });
+
+  test('reports a failed save instead of handing the file to the webview downloader', async () => {
+    fsCalls.refuse = ['/home/me/Downloads'];
+
+    const result = await saveMileagePdf(snapshot());
+
+    expect(result).toEqual({
+      fileName: 'Mileage-Report-3-2026.pdf',
+      path: null,
+      fellBack: true,
+      problem: 'forbidden path: /home/me/Downloads/2026-mileage/Mileage-Report-3-2026.pdf',
+      failed: true,
+    });
+    expect(fsCalls.writes).toHaveLength(0);
   });
 
   test('writes real PDF bytes as Mileage-Report-<number>.pdf inside the <year>-mileage folder', async () => {

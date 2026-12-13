@@ -69,6 +69,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* Printing a report (see ui/printReport.ts): only the copy under <body> reaches
    paper. It stays out of sight on screen. */
 .print-root { display: none; }
+/* While printReport.ts measures the copy: laid out at paper width, off screen. */
+.print-root.measuring { display: block; position: absolute; left: -10000px; top: 0; width: 7.3in; visibility: hidden; }
+/* Rows that printReport.ts turned into blocks so WebKit keeps each one on a single page. */
+.print-root table.print-rows, .print-root table.print-rows > thead, .print-root table.print-rows > tbody { display: block; }
+.print-root table.print-rows > colgroup { display: none; }
+.print-root tr.print-row { display: table; table-layout: fixed; width: 100%; break-inside: avoid; }
+.print-root .print-keep { break-inside: avoid; }
 @page { size: letter; margin: 0.6in; }
 @media print {
   html, body.has-print-root { height: auto; background: #fff; }

@@ -449,6 +449,7 @@
             ariaLabel={`${rowLabel} type`} inputId={expenseRowFieldId(row.uid, 'type')}
             entries={expenseTypeChoices(expenseTypes, category, row.typeId)}
             onAddNew={(name) => addType(category, name)}
+            preferMatches
             warning={row.typeId === null && row.typeText.trim() ? 'Pick a type from the list, or add this one.' : ''}
             bind:selectedId={row.typeId} bind:text={row.typeText} />
         </div>

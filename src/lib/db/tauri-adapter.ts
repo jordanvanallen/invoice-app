@@ -12,10 +12,16 @@ function toNumbered(sql: string): string {
  * Production Db backed by tauri-plugin-sql. Loads (and the plugin creates) the
  * on-disk sqlite file in the app's data dir, keyed by the bundle identifier.
  */
-export async function createTauriDb(dbFile = 'sqlite:invoice.db'): Promise<Db & { raw: Database }> {
+export async function createTauriDb(dbFile = 'sqlite:invoice.db'): Promise<Db & { close(): Promise<void> }> {
   const raw = await Database.load(dbFile);
   return {
-    raw,
+    /**
+     * Close THIS database only. The plugin's close() without a name shuts down
+     * every open database, including the live one the rest of the app is using.
+     */
+    async close(): Promise<void> {
+      await raw.close(dbFile);
+    },
     async executeTransaction(statements: DbStatement[]): Promise<DbResult[]> {
       return invoke<DbResult[]>('execute_sqlite_transaction', {
         db: dbFile,
