@@ -89,6 +89,9 @@
   th { border-bottom-color: #1C2826; color: #0E7C7B; font-size: 12px; font-weight: 700; white-space: nowrap; }
   td.right, th.right { text-align: right; white-space: nowrap; }
   td.nowrap { white-space: nowrap; }
+  /* A long run with no spaces (a reference number, a web address) wraps inside its own cell. Without
+     this it ran over the report number and amount beside it, on screen and on the printed page. */
+  td { overflow-wrap: anywhere; word-break: break-word; }
   td:not(:last-child) { padding-right: 16px; }
   tr.group td { background: #F1EFEA; font-weight: 700; }
   tr.indent td:first-child { padding-left: 24px; }

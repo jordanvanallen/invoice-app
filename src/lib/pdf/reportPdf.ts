@@ -1,5 +1,6 @@
 import type { ReportBlock, ReportDoc, ReportRow, ReportTable } from '../report/reportDoc';
 import { assertReportDoc } from '../report/reportDoc';
+import { breakLongRuns } from './breakableText';
 
 const TEAL = '#0E7C7B';
 const MUTED = '#5A6663';
@@ -41,22 +42,12 @@ function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
  *   other control characters). Each would start a new line, making a row many
  *   lines tall however few characters it has. They all become single spaces,
  *   as the on-screen report shows them.
- * - A long run with no space in it (a reference number, a web address) cannot
- *   wrap, and pdfmake widens its column to fit it, pushing the columns after
- *   it, amounts included, off the page. Such a run is given invisible places
- *   to break (zero-width spaces), which change nothing when it fits.
+ * - A long run with no space in it is given places to break (see
+ *   `breakLongRuns`), so its column cannot be widened past the page.
  */
 export function printableText(text: string): string {
-  return text
-    .replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ')
-    .trim()
-    .replace(LONG_RUN, (run) => run.replace(RUN_PIECE, '$1\u200b'));
+  return breakLongRuns(text.replace(/[\s\p{Cc}\u2028\u2029]+/gu, ' ').trim());
 }
-
-/** A run of this many characters with no space in it gets places to break. */
-const LONG_RUN = /\S{25,}/gu;
-/** The pieces a long run may be broken into, leaving its last piece whole. */
-const RUN_PIECE = /(\S{12})(?=\S)/gu;
 
 /**
  * Rows are normally kept whole on a page. pdfmake cannot place a row taller

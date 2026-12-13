@@ -13,6 +13,7 @@ import { getInvoiceFolder } from '../stores/prefs';
 import type { ReportDoc } from '../report/reportDoc';
 import { buildReportPdf } from './reportPdf';
 import { errorMessage } from '../ui/errorMessage';
+import { withBreakableText } from './breakableText';
 import { isTauri } from '@tauri-apps/api/core';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -22,7 +23,7 @@ import { isTauri } from '@tauri-apps/api/core';
 
 /** Generate PDF bytes from a pdfmake doc. pdfmake 0.3 returns a Promise (no callback). */
 async function docBytes(doc: unknown): Promise<Uint8Array> {
-  const buf = await (pdfMake.createPdf(doc as TDocumentDefinitions) as any).getBuffer();
+  const buf = await (pdfMake.createPdf(withBreakableText(doc) as TDocumentDefinitions) as any).getBuffer();
   return buf instanceof Uint8Array ? buf : new Uint8Array(buf);
 }
 
@@ -54,7 +55,7 @@ async function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): P
   if (!isTauri()) {
     // A browser preview of the app: use the browser's download.
     try {
-      await (pdfMake.createPdf(doc as TDocumentDefinitions) as any).download(fileName);
+      await (pdfMake.createPdf(withBreakableText(doc) as TDocumentDefinitions) as any).download(fileName);
     } catch (error) {
       return { fileName, path: null, fellBack: true, problem: errorMessage(error), failed: true };
     }

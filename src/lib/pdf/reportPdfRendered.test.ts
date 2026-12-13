@@ -3,7 +3,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expenseSummaryPdfBytes } from './generate';
+import { buildExpenseSnapshot } from '../expense/snapshot';
+import type { Settings } from '../types';
+import { expensePdfBytes, expenseSummaryPdfBytes } from './generate';
 
 /**
  * What a reader of the finished PDF sees, by way of poppler's `pdftotext`.
@@ -20,6 +22,24 @@ function pdftotextAvailable(): boolean {
   }
 }
 
+function pdfText(bytes: Uint8Array, mode: '-layout' | '-raw'): string {
+  const dir = mkdtempSync(join(tmpdir(), 'invoice-report-pdf-'));
+  try {
+    const file = join(dir, 'report.pdf');
+    writeFileSync(file, bytes);
+    return execFileSync('pdftotext', [mode, file, '-'], { encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const settings: Settings = {
+  inspectorName: 'Jane Tester', inspectorAddress: '123 Test Street', inspectorNumber: 'ON-42',
+  gstHstRegistrationNumber: '', billToName: '', billToAddress: '', registered: false,
+  taxRateBp: 0, defaultCompletedFeeCents: 0, defaultNoshowFeeCents: 0,
+  paymentEmail: '', footerNotes: '', logoDataUrl: '',
+};
+
 async function renderedExpenseSummary(description: string, mode: '-layout' | '-raw' = '-layout'): Promise<string> {
   const bytes = await expenseSummaryPdfBytes({
     rangeLabel: 'All time',
@@ -33,14 +53,7 @@ async function renderedExpenseSummary(description: string, mode: '-layout' | '-r
       description, amountCents: 37123,
     }],
   } as never);
-  const dir = mkdtempSync(join(tmpdir(), 'invoice-report-pdf-'));
-  try {
-    const file = join(dir, 'report.pdf');
-    writeFileSync(file, bytes);
-    return execFileSync('pdftotext', [mode, file, '-'], { encoding: 'utf8' });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  return pdfText(bytes, mode);
 }
 
 /** The line of the detail table that carries the expense's own amount and report number. */
@@ -75,5 +88,19 @@ describe.skipIf(!pdftotextAvailable())('an expense in the finished PDF', () => {
     expect(text).toContain('STARTMARK');
     expect(text).toContain('ENDMARK');
     expect(text, 'its amount beside it, not only in the totals').toMatch(/7-2026\s+\$371\.23/);
+  });
+});
+
+describe.skipIf(!pdftotextAvailable())('an expense report\'s own PDF', () => {
+  test('a long reference with no spaces does not push the amount off the page', async () => {
+    const reference = `REF${'A1B2C3D4E5'.repeat(12)}`;
+    const snapshot = buildExpenseSnapshot({
+      seq: 7, year: 2026, reportDate: '2026-07-31', periodStart: '2026-07-01', periodEnd: '2026-07-31',
+      items: [{ position: 0, category: 'vehicle', date: '2026-07-02', description: reference, amountCents: 37123 }],
+    }, settings, 7);
+    const bytes = await expensePdfBytes(snapshot);
+    // Its own row carries the amount at the right edge, beside the first line of the reference.
+    expect(pdfText(bytes, '-layout')).toMatch(/2026-07-02\s+REFA1B2\S*\s+\$371\.23/);
+    expect(pdfText(bytes, '-raw').replace(/\s+/g, '')).toContain(reference);
   });
 });
