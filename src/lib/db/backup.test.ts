@@ -96,12 +96,42 @@ describe('writeDatabaseCopy', () => {
     expect([...folder.files]).toEqual([path]);
   });
 
-  test('removes the old file only after the new copy is complete when rename will not overwrite', async () => {
+  test('leaves the existing file alone when the move into place fails', async () => {
     const folder = fakeFolder([path]);
     folder.failFirstRename();
-    await writeDatabaseCopy(folder.db, folder.ops, '/backups', name);
+    await expect(writeDatabaseCopy(folder.db, folder.ops, '/backups', name)).rejects.toThrow('destination exists');
+    expect(folder.files.has(path)).toBe(true);
+    expect(folder.log).not.toContain(`remove ${path}`);
+  });
+
+  test('overlapping copies run one after the other and leave one good file', async () => {
+    // Lock & Save backs up in the background while Back up now is clicked.
+    const folder = fakeFolder([path]);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slowDb = {
+      async execute(sql: string) {
+        await folder.db.execute(sql);
+        await gate; // the first copy is paused after writing its temporary file
+      },
+    };
+    const first = writeDatabaseCopy(slowDb, folder.ops, '/backups', name);
+    const second = writeDatabaseCopy(folder.db, folder.ops, '/backups', name);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(folder.log.filter((entry) => entry.startsWith('vacuum'))).toHaveLength(1); // second has not started
+    release();
+    await expect(Promise.all([first, second])).resolves.toEqual([path, path]);
     expect([...folder.files]).toEqual([path]);
-    expect(folder.log.indexOf(`remove ${path}`)).toBeGreaterThan(folder.log.indexOf(`vacuum ${partial}`));
+    expect(folder.log.filter((entry) => entry.startsWith('rename'))).toHaveLength(2);
+    expect(folder.log).not.toContain(`remove ${path}`);
+  });
+
+  test('a failed copy does not block the next one', async () => {
+    const folder = fakeFolder();
+    folder.failVacuum();
+    await expect(writeDatabaseCopy(folder.db, folder.ops, '/backups', name)).rejects.toThrow();
+    const ok = fakeFolder();
+    await expect(writeDatabaseCopy(ok.db, ok.ops, '/backups', name)).resolves.toBe(path);
   });
 });
 

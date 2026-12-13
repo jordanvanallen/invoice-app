@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
-import type { EarlierInvoice } from '../earlierInvoices';
+import { EARLIER_LIST_MAX, type EarlierInvoice } from '../earlierInvoices';
 import {
+  canAddEarlierGridRow,
   earlierGridAmount,
   earlierGridEntries,
   earlierGridRowAmounts,
@@ -97,5 +98,31 @@ describe('earlier invoice grid entries', () => {
     expect(earlierGridEntries(2026, [{ seq: 5, issueDate: '', amountText: '10' }], 3).problems).toEqual([
       { seq: 5, field: 'seq', message: 'Invoice #5 is not before #3, the first 2026 invoice made in this app.' },
     ]);
+  });
+});
+
+describe('a first in-app number too high to list every number before it', () => {
+  // Someone numbering invoices 2026001 has not skipped two million invoices.
+  const first = 2_026_001;
+
+  test('the grid shows the saved rows and one blank row instead of every number', () => {
+    expect(earlierGridRows(first, [])).toEqual([{ seq: 1, issueDate: '', amountText: '' }]);
+    const rows = earlierGridRows(first, [saved(3, 1000)]);
+    expect(rows.map((row) => row.seq)).toEqual([3, 4]);
+  });
+
+  test('rows can be added up to the number before the first in-app invoice, and no further', () => {
+    expect(canAddEarlierGridRow(first, earlierGridRows(first, []))).toBe(true);
+    expect(canAddEarlierGridRow(first, [{ seq: first - 1, issueDate: '', amountText: '' }])).toBe(false);
+  });
+
+  test('a listed year has no add button, and a year with no in-app invoice always has one', () => {
+    expect(canAddEarlierGridRow(10, earlierGridRows(10, []))).toBe(false);
+    expect(canAddEarlierGridRow(null, earlierGridRows(null, []))).toBe(true);
+  });
+
+  test('the listing limit itself is still listed in full', () => {
+    expect(earlierGridRows(EARLIER_LIST_MAX + 1, [])).toHaveLength(EARLIER_LIST_MAX);
+    expect(earlierGridRows(EARLIER_LIST_MAX + 2, [])).toHaveLength(1);
   });
 });

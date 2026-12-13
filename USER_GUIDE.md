@@ -205,7 +205,7 @@ Open **Invoices → History** to see every finalized invoice, grouped by year.
 If you started using the app part‑way through a year, you can add the invoices you had already made that year so your yearly totals are complete. Each one is recorded as **totals only**: its number, an optional date, and its amount before tax. The app works out the HST and the total.
 
 1. Open **Invoices → History** and click **Earlier invoices**.
-2. Choose the **Year**. The app lists every number that comes before your first invoice made in the app. For example, if your first invoice in the app is `#10‑2026`, it lists `#1` to `#9`.
+2. Choose the **Year**. The app lists every number that comes before the first invoice you locked in the app. For example, if your first locked invoice is `#10‑2026`, it lists `#1` to `#9`.
 3. Type each invoice’s **amount before tax**. Add its **date** if you want it counted in quarterly or other part‑year date ranges; without a date it counts toward its year only.
 4. Click **Save earlier invoices**. Leave a row blank if you do not have that invoice yet; **Still to enter** shows which numbers are missing.
 
@@ -213,7 +213,7 @@ The HST on an earlier invoice is worked out when you save its amount and then ke
 
 Earlier invoices appear in History with an **Earlier · totals only** label and count in the year’s totals, the tax summary, and the Year‑End Report. Click **Edit** on one to change it. They have no PDF and no client detail, because the original invoice was made outside the app.
 
-Earlier invoices can only use numbers below your first invoice made in the app, and invoices you make in the app are always numbered after them. If you have not made any invoice in the app for that year yet, add as many earlier invoices as you need with **+ Add another invoice number**; your next invoice will continue from there.
+Earlier invoices can only use numbers below the first invoice you locked in the app, and invoices you make in the app are always numbered after them. If you have not locked any invoice in the app for that year yet, add as many earlier invoices as you need with **+ Add another invoice number**; your next invoice will continue from there, and an unfinished invoice that was showing a lower number moves up to the next free one.
 
 ### Year‑End Report
 

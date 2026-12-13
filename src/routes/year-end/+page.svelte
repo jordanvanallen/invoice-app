@@ -36,6 +36,8 @@
   const requests = createLatestRequestGate();
 
   const report = $derived(input ? buildYearEndReport(input, options) : null);
+  // While another year is loading, the report on screen is still the previous year's: not to be printed or saved.
+  const reportReady = $derived(report !== null && loadState === 'ready');
   const missing = $derived(input?.missingInvoiceSeqs ?? []);
   const untypedCount = $derived(input?.expenses.untypedCount ?? 0);
   const nothingRecorded = $derived(
@@ -88,7 +90,7 @@
 
   async function print(): Promise<void> {
     actionError = '';
-    if (!paper) return;
+    if (!paper || !reportReady) return;
     try {
       await printElement(paper);
     } catch (error) {
@@ -97,7 +99,7 @@
   }
 
   async function downloadPdf(): Promise<void> {
-    if (!report || !input || saving) return;
+    if (!report || !input || !reportReady || saving) return;
     saving = true;
     actionError = '';
     try {
@@ -133,8 +135,8 @@
         onclick={() => usePreset(YEAR_END_FULL_DETAIL)}>Full detail</button>
     </div>
     <div class="actions">
-      <button type="button" class="secondary" disabled={!report} onclick={print}>Print</button>
-      <button type="button" class="primary" disabled={!report || saving} onclick={downloadPdf}>
+      <button type="button" class="secondary" disabled={!reportReady} onclick={print}>Print</button>
+      <button type="button" class="primary" disabled={!reportReady || saving} onclick={downloadPdf}>
         {saving ? 'Saving…' : 'Download PDF'}
       </button>
     </div>

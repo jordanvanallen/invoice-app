@@ -51,13 +51,19 @@ export async function listEarlierInvoicesForYear(db: Db, year: number): Promise<
 }
 
 /**
- * The lowest number held by an invoice made in the app for a year, or null when
- * there is none. Drafts with a chosen number and cancelled invoices count: each
- * still holds its number.
+ * The lowest number of an invoice issued from the app for a year (locked, or
+ * locked and later cancelled), or null when there is none. This is where
+ * earlier invoices stop.
+ *
+ * A draft does not count. Its number is only a suggestion until it is locked:
+ * a new install always has a blank draft suggesting #1, which would otherwise
+ * leave no room for any earlier invoice. Locking is what enforces the order,
+ * by refusing a number at or below an earlier invoice's.
  */
 export async function firstTrackedSeq(db: Db, year: number): Promise<number | null> {
   const [row] = await db.select<{ min_seq: number | null }>(
-    'SELECT MIN(seq) AS min_seq FROM invoices WHERE year = ? AND seq IS NOT NULL',
+    `SELECT MIN(seq) AS min_seq FROM invoices
+      WHERE year = ? AND seq IS NOT NULL AND status IN ('finalized', 'void')`,
     [year],
   );
   return row?.min_seq ?? null;
@@ -73,8 +79,8 @@ function isAffectedRowConflict(error: unknown): boolean {
  * amount is unchanged keeps the tax it was saved with; a new or changed amount
  * is taxed at `taxRateBp`. With `retaxAll`, every entry is taxed at `taxRateBp`,
  * which is how tax saved at an old rate is brought up to date. Every number must
- * be below the year's first in-app invoice, which is checked first and enforced
- * again inside each INSERT.
+ * be below the year's first issued in-app invoice, which is checked first and
+ * enforced again inside each INSERT.
  */
 export async function saveEarlierInvoices(
   db: Db,
@@ -104,7 +110,8 @@ export async function saveEarlierInvoices(
                 (year, seq, issue_date, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
               SELECT ?, ?, ?, ?, ?, ?, ?
                WHERE NOT EXISTS (
-                 SELECT 1 FROM invoices WHERE year = ? AND seq IS NOT NULL AND seq <= ?)`,
+                 SELECT 1 FROM invoices
+                  WHERE year = ? AND seq IS NOT NULL AND seq <= ? AND status IN ('finalized', 'void'))`,
         params: [
           year, entry.seq, entry.issueDate, entry.subtotalCents, rate, taxCents, totalCents,
           year, entry.seq,

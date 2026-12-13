@@ -66,6 +66,8 @@
   ];
   let level = $state<ExpenseBreakdownLevel>('types');
   let rangeSummary = $state<ExpenseSummaryData | null>(null);
+  /** Which selection `rangeSummary` was read for (see `summaryKey`). */
+  let rangeSummaryKey = $state('');
   let summaryError = $state('');
   let summaryRevision = $state(0);
   let businessName = $state('My business');
@@ -109,7 +111,11 @@
   const breakdown = $derived(rangeSummary
     ? buildExpenseBreakdown(rangeSummary.items, { untyped: 'No type yet' })
     : null);
-  const summaryDoc = $derived(rangeSummary && resolution.kind !== 'invalid'
+  /** The selection the breakdown should describe: the date range and the reload it was read after. */
+  const summaryKey = $derived(`${summaryRevision}:${JSON.stringify(resolution.kind === 'invalid' ? 'invalid' : resolution.range)}`);
+  // Only while the figures on hand belong to the selection on screen. For the moment a new range is
+  // loading there is nothing to print, rather than the last range's figures under the new range's label.
+  const summaryDoc = $derived(rangeSummary && rangeSummaryKey === summaryKey && resolution.kind !== 'invalid'
     ? expenseSummaryReport({
         rangeLabel: historyRangeLabel(resolution.range),
         preparedOn: toIsoDate(new Date()),
@@ -169,11 +175,13 @@
     void summaryRevision;
     if (loadState !== 'ready' || current.kind === 'invalid') return;
     const requestId = summaryRequests.begin();
+    const key = summaryKey;
     getDb()
       .then((db) => expenseSummaryForRange(db, current.range))
       .then((summary) => {
         if (!summaryRequests.isCurrent(requestId)) return;
         rangeSummary = summary;
+        rangeSummaryKey = key;
         summaryError = '';
       })
       .catch((error: unknown) => {

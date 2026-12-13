@@ -51,6 +51,8 @@ interface DefaultInvoiceSequenceArgs {
   next: number;
   /** What the app filled in last time, if it did. */
   auto: AutoInvoiceSequence | null;
+  /** Highest earlier-invoice number for `invoiceYear` (0 when none). */
+  earlierThrough?: number;
 }
 
 /**
@@ -60,7 +62,10 @@ interface DefaultInvoiceSequenceArgs {
  * An empty box gets the next number. So does a box still holding the app's
  * suggestion for a DIFFERENT year: when the invoice date moves to another year
  * the old year's number means nothing there (it would skip numbers, or land on
- * numbers kept for earlier invoices). A number the person typed is never replaced.
+ * numbers kept for earlier invoices). So does a number at or below the year's
+ * earlier invoices, whoever chose it: it can never be used, and it is what a
+ * blank draft is left holding once earlier invoices are entered after it was
+ * created. Any other number the person typed is never replaced.
  */
 export function defaultInvoiceSequence({
   invoiceSeqText,
@@ -68,14 +73,18 @@ export function defaultInvoiceSequence({
   invoiceYear,
   next,
   auto,
+  earlierThrough = 0,
 }: DefaultInvoiceSequenceArgs): { text: string; auto: AutoInvoiceSequence | null } {
   const current = invoiceSeqText.trim();
   const suggestion = String(next);
+  const keptForEarlier = /^\d+$/.test(current) && Number(current) >= 1 && Number(current) <= earlierThrough;
   const staleSuggestion = auto !== null
     && auto.invoiceId === invoiceId
     && auto.year !== invoiceYear
     && auto.text === current;
-  const text = shouldFillDefaultInvoiceSequence(invoiceSeqText) || staleSuggestion ? suggestion : invoiceSeqText;
+  const text = shouldFillDefaultInvoiceSequence(invoiceSeqText) || staleSuggestion || keptForEarlier
+    ? suggestion
+    : invoiceSeqText;
   return {
     text,
     // A reopened draft that still shows the next free number counts as a suggestion too.

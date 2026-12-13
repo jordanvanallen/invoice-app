@@ -10,6 +10,7 @@
   } from '$lib/db/earlier-invoice-repo';
   import {
     earlierInvoiceLimit,
+    earlierNumbersAreListed,
     formatInvoiceNumberList,
     missingEarlierNumbers,
     sumEarlierInvoices,
@@ -21,6 +22,7 @@
   import { loadSettings } from '$lib/stores/settings';
   import type { BasisPoints } from '$lib/types';
   import {
+    canAddEarlierGridRow,
     earlierGridAmount,
     earlierGridEntries,
     earlierGridRowAmounts,
@@ -67,6 +69,9 @@
 
   const savedBySeq = $derived(new Map(saved.map((invoice) => [invoice.seq, invoice])));
   const limit = $derived(earlierInvoiceLimit(firstSeq));
+  /** Whether the grid lists every number before the first in-app invoice (false when there are too many). */
+  const listed = $derived(earlierNumbersAreListed(firstSeq));
+  const canAdd = $derived(canAddEarlierGridRow(firstSeq, rows));
   const dirty = $derived(loadState === 'ready' && (retax || JSON.stringify(rows) !== loadedRowsJson));
   /** Saved invoices whose HST was worked out at a rate other than the one Settings has now. */
   const staleRateCount = $derived(saved.filter((invoice) => invoice.taxRateBp !== taxRateBp).length);
@@ -221,7 +226,7 @@
         {#each yearOptions as option (option)}<option value={String(option)}>{option}</option>{/each}
       </select>
     </label>
-    {#if loadState === 'ready' && limit !== null && limit > 0}
+    {#if loadState === 'ready' && listed && limit !== null && limit > 0}
       <span class="meta">{totals.count} of {limit} entered</span>
     {/if}
     <button type="button" class="plain" onclick={close}>Close</button>
@@ -242,8 +247,11 @@
     <div class="body">
       <p class="hint">
         {#if limit === null}
-          No {year} invoice has been made in this app yet. Enter the invoices you made before using it,
+          No {year} invoice has been locked in this app yet. Enter the invoices you made before using it,
           starting at #1. Invoices you make in the app will be numbered after them.
+        {:else if !listed}
+          Your first {year} invoice made in this app is <b>#{firstSeq}</b>. Enter the invoices you made
+          before it, adding a row for each one.
         {:else}
           Your first {year} invoice made in this app is <b>#{firstSeq}</b>, so the invoices before it are
           <b>#1{limit > 1 ? ` to #${limit}` : ''}</b>.
@@ -317,7 +325,7 @@
           <span class="right tnum"><span class="mobile-label spoken">Total</span>{formatDollars(totals.totalCents)}</span>
         </div>
       </div>
-      {#if limit === null}
+      {#if canAdd}
         <button type="button" class="add" onclick={addRow}>+ Add another invoice number</button>
       {/if}
     </div>
@@ -335,7 +343,7 @@
         {#if savedNote && !dirty}<p class="ok" role="status">{savedNote}</p>{/if}
         {#if missing.length > 0}
           <p class="muted">Still to enter: {formatInvoiceNumberList(missing)}</p>
-        {:else if limit !== null && limit > 0}
+        {:else if listed && limit !== null && limit > 0}
           <p class="muted">Every invoice before #{firstSeq} has an amount.</p>
         {/if}
       </div>

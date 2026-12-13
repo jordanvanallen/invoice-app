@@ -58,6 +58,19 @@ export function earlierInvoiceLimit(firstTrackedSeq: number | null): number | nu
   return firstTrackedSeq === null ? null : firstTrackedSeq - 1;
 }
 
+/**
+ * The most numbers the app lists one by one. A first in-app number far above
+ * this (someone numbering invoices 2026001, say) does not mean a million
+ * earlier invoices are missing, and listing them would freeze the screen.
+ */
+export const EARLIER_LIST_MAX = 500;
+
+/** Whether the numbers before the first in-app invoice are few enough to list one by one. */
+export function earlierNumbersAreListed(firstTrackedSeq: number | null): boolean {
+  const limit = earlierInvoiceLimit(firstTrackedSeq);
+  return limit !== null && limit <= EARLIER_LIST_MAX;
+}
+
 /** Everything that stops a year's earlier invoices from being saved, in entry order. */
 export function earlierInvoiceProblems(
   year: number,
@@ -97,14 +110,15 @@ export function earlierInvoiceProblems(
 
 /**
  * Numbers below the first in-app invoice that have no earlier invoice yet. Empty
- * when the app has no invoice for the year, because nothing bounds the list.
+ * when the app has no invoice for the year, because nothing bounds the list,
+ * and when the first in-app number is too high for the gap to be listed.
  */
 export function missingEarlierNumbers(
   firstTrackedSeq: number | null,
   enteredSeqs: readonly number[],
 ): number[] {
   const limit = earlierInvoiceLimit(firstTrackedSeq);
-  if (limit === null) return [];
+  if (limit === null || !earlierNumbersAreListed(firstTrackedSeq)) return [];
   const entered = new Set(enteredSeqs);
   const missing: number[] = [];
   for (let seq = 1; seq <= limit; seq += 1) {

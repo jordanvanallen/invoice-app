@@ -92,6 +92,8 @@ describe('numbers still to enter', () => {
   test('lists every number below the first in-app invoice that has no earlier invoice', () => {
     expect(missingEarlierNumbers(10, [1, 2, 3, 4, 5, 6, 7])).toEqual([8, 9]);
     expect(missingEarlierNumbers(4, [])).toEqual([1, 2, 3]);
+    // Too many to be a list of missing invoices: the person numbers invoices differently.
+    expect(missingEarlierNumbers(2_026_001, [])).toEqual([]);
     expect(missingEarlierNumbers(1, [])).toEqual([]);
   });
 

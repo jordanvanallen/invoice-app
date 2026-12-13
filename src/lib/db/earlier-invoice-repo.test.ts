@@ -7,7 +7,7 @@ import {
   listEarlierInvoicesForYear,
   saveEarlierInvoices,
 } from './earlier-invoice-repo';
-import { createDraft, finalizeInvoice, peekNextSeq, saveDraft } from './invoice-repo';
+import { createDraft, finalizeInvoice, peekNextSeq, saveDraft, voidInvoice } from './invoice-repo';
 import { earlierInvoiceCeiling, takenSeqs } from './numbering-repo';
 import type { Db } from './db';
 import type { LineItem } from '../types';
@@ -131,10 +131,10 @@ describe('saving earlier invoices', () => {
       execute: (sql, params) => db.execute(sql, params),
       select: async <T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]> => {
         const rows = await db.select<T>(sql, params);
-        // After the number check has read the first in-app number, a draft claims #3.
+        // After the number check has read the first in-app number, an invoice is locked as #3.
         if (!raced && sql.includes('SELECT MIN(seq) AS min_seq')) {
           raced = true;
-          await draft(db, 3);
+          await invoiceNumbered(db, 3);
         }
         return rows;
       },
@@ -162,19 +162,45 @@ describe('saving earlier invoices', () => {
 });
 
 describe('the first in-app invoice number', () => {
-  test('is null until an invoice holds a number in that year', async () => {
+  test('is null until an invoice is issued in that year', async () => {
     const db = await freshDb();
     expect(await firstTrackedSeq(db, 2026)).toBeNull();
     await draft(db, null);
     expect(await firstTrackedSeq(db, 2026)).toBeNull();
   });
 
-  test('counts finalized invoices and drafts that chose a number, per year', async () => {
+  test('counts locked and cancelled invoices, per year, but not drafts', async () => {
     const db = await freshDb();
     await invoiceNumbered(db, 12);
     await draft(db, 10);
-    expect(await firstTrackedSeq(db, 2026)).toBe(10);
+    expect(await firstTrackedSeq(db, 2026)).toBe(12);
     expect(await firstTrackedSeq(db, 2025)).toBeNull();
+
+    const cancelled = await invoiceNumbered(db, 11);
+    await voidInvoice(db, cancelled);
+    expect(await firstTrackedSeq(db, 2026)).toBe(11);
+  });
+
+  test('a new install\'s blank draft, which suggests #1, leaves room for earlier invoices', async () => {
+    const db = await freshDb();
+    await draft(db, 1);
+    expect(await firstTrackedSeq(db, 2026)).toBeNull();
+
+    const saved = await saveEarlierInvoices(db, 2026, [
+      { seq: 1, issueDate: '', subtotalCents: 1000 },
+      { seq: 2, issueDate: '', subtotalCents: 2000 },
+    ], 1300);
+    expect(saved.map((invoice) => invoice.seq)).toEqual([1, 2]);
+  });
+
+  test('a draft whose number an earlier invoice then took cannot be locked with it', async () => {
+    const db = await freshDb();
+    const id = await draft(db, 1);
+    await saveEarlierInvoices(db, 2026, [{ seq: 1, issueDate: '', subtotalCents: 1000 }], 1300);
+
+    await expect(finalizeInvoice(db, id))
+      .rejects.toThrow(/Invoice number 1 is kept for an earlier invoice/);
+    expect(await peekNextSeq(db, 2026, id)).toBe(2);
   });
 });
 

@@ -33,6 +33,18 @@ function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
   return cells;
 }
 
+/**
+ * Rows are normally kept whole on a page. pdfmake cannot place a row taller
+ * than a page that way and leaves it out of the PDF altogether, so a table
+ * holding text long enough to risk that lets its rows continue onto the next
+ * page instead. A full page of the widest column holds about 3,000 characters.
+ */
+const LONGEST_UNBROKEN_CELL = 1000;
+
+function hasVeryLongCell(table: ReportTable): boolean {
+  return table.rows.some((reportRow) => reportRow.cells.some((entry) => entry.text.length > LONGEST_UNBROKEN_CELL));
+}
+
 function tableNode(table: ReportTable): Record<string, unknown> {
   const header = table.showHeader
     ? [table.columns.map((column) => ({
@@ -44,7 +56,7 @@ function tableNode(table: ReportTable): Record<string, unknown> {
   const node = {
     table: {
       ...(table.showHeader ? { headerRows: 1 } : {}),
-      dontBreakRows: true,
+      dontBreakRows: !hasVeryLongCell(table),
       widths: tableWidths(table),
       body: [...header, ...table.rows.map((reportRow) => bodyRow(reportRow, table))],
     },

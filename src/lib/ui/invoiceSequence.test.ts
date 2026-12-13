@@ -212,6 +212,19 @@ describe('defaultInvoiceSequence', () => {
     }).text).toBe('13');
   });
 
+  test('a number now kept for earlier invoices is replaced, typed or not', () => {
+    // A blank draft was left holding #1; earlier invoices 1 to 9 were then entered.
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: '1', next: 10, earlierThrough: 9 })).toEqual({
+      text: '10',
+      auto: { invoiceId: 7, year: 2026, text: '10' },
+    });
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: '9', next: 10, earlierThrough: 9 }).text).toBe('10');
+    // Above the earlier invoices, a typed number stays.
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: '12', next: 10, earlierThrough: 9 }).text).toBe('12');
+    // Text the box will flag for another reason is left for the person to fix.
+    expect(defaultInvoiceSequence({ ...base, invoiceSeqText: '3-2025', next: 10, earlierThrough: 9 }).text).toBe('3-2025');
+  });
+
   test('a suggestion made for another invoice is ignored', () => {
     const auto = { invoiceId: 6, year: 2026, text: '13' };
     expect(defaultInvoiceSequence({ invoiceSeqText: '13', invoiceId: 7, invoiceYear: 2025, next: 3, auto }).text).toBe('13');

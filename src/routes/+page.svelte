@@ -288,6 +288,7 @@
       takenSequencesYear = yr;
       const filled = defaultInvoiceSequence({
         invoiceSeqText, invoiceId: currentInvoiceId, invoiceYear: yr, next, auto: autoSeq,
+        earlierThrough: earlierCeiling,
       });
       autoSeq = filled.auto;
       if (filled.text !== invoiceSeqText) invoiceSeqText = filled.text;
