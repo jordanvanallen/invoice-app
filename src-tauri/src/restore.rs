@@ -1,0 +1,1035 @@
+//! Swapping a restored backup in at startup, before the database is opened.
+//!
+//! The restore screen stages a checked backup as `restore-pending.db` and
+//! restarts the app. This module then replaces the live database with it:
+//!
+//! 1. The current database is opened once more, natively, so that SQLite
+//!    itself settles whatever its `-wal` or `-journal` still holds, and a
+//!    complete single-file copy of it is written to `invoice-replaced.db`.
+//! 2. `restore-state` records that a restore is unconfirmed.
+//! 3. The pending file is renamed over `invoice.db`. That one rename is the
+//!    whole swap: before it the old books are there, whole; after it the
+//!    restored ones are.
+//!
+//! The caller then opens and upgrades the restored database and either
+//! confirms the restore (the state file goes, then the old copy) or rejects
+//! it (the state file says "rolling back", then the old copy is renamed back
+//! over `invoice.db`).
+//!
+//! Rules this keeps to, because each one was once a way to lose data:
+//!
+//! - A database's side files (`-wal`, `-shm`, `-journal`) never end up beside
+//!   another database's main file. They are cleared only after SQLite has
+//!   closed the database cleanly, or when that database is being discarded.
+//! - "Is this file there?" is answered by the operating system, and an answer
+//!   of "could not tell" stops the startup instead of counting as "no".
+//! - Only the state file permits a rollback. Once a restore is confirmed, no
+//!   later launch can undo it.
+//! - While the state file says "rolling back", the database is not opened.
+
+use serde::Serialize;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection, Row};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, Runtime, State};
+use tauri_plugin_sql::{DbInstances, DbPool};
+
+const LIVE: &str = "invoice.db";
+/// The name the webview knows the live database by.
+const LIVE_DB: &str = "sqlite:invoice.db";
+const PENDING: &str = "restore-pending.db";
+const STAGING: &str = "restore-staging.db";
+const CANDIDATE: &str = "restore-candidate.db";
+const ASIDE: &str = "invoice-replaced.db";
+const ASIDE_PARTIAL: &str = "invoice-replaced.partial.db";
+const STATE: &str = "restore-state";
+/// What SQLite keeps beside a database's main file.
+const SIDES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// The file operations the swap needs. Tests substitute one that stops part-way.
+trait Files: Sync {
+    /// Whether something is at `path`. An error means "could not tell".
+    fn exists(&self, path: &Path) -> io::Result<bool>;
+    /// Remove the file at `path`. It not being there is success.
+    fn remove(&self, path: &Path) -> io::Result<()>;
+    /// Move `from` to `to`, replacing whatever is at `to`.
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+    /// Replace `path` with `contents`, all or nothing.
+    fn write(&self, path: &Path, contents: &str) -> io::Result<()>;
+    /// The text at `path`, or `None` when nothing is there.
+    fn read(&self, path: &Path) -> io::Result<Option<String>>;
+}
+
+/// The real disk. A removal or rename that fails is tried again for a few
+/// seconds: just after a restart on Windows the previous instance may not have
+/// let go of the database yet, and a scanner can hold a file for a moment.
+struct Disk {
+    attempts: u32,
+}
+
+impl Disk {
+    const PATIENT: Disk = Disk { attempts: 24 };
+
+    fn persistently(&self, operation: impl Fn() -> io::Result<()>) -> io::Result<()> {
+        let mut attempt = 1;
+        loop {
+            match operation() {
+                Ok(()) => return Ok(()),
+                Err(error) if attempt >= self.attempts => return Err(error),
+                Err(_) => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+        }
+    }
+}
+
+impl Files for Disk {
+    fn exists(&self, path: &Path) -> io::Result<bool> {
+        match fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.persistently(|| match fs::remove_file(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        })
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.persistently(|| fs::rename(from, to))
+    }
+
+    fn write(&self, path: &Path, contents: &str) -> io::Result<()> {
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(".partial");
+        let partial = PathBuf::from(partial);
+        let mut file = fs::File::create(&partial)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        self.rename(&partial, path)
+    }
+
+    fn read(&self, path: &Path) -> io::Result<Option<String>> {
+        match fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    /// The backup is being, or has been, swapped in and not yet opened successfully.
+    Unconfirmed,
+    /// The backup was rejected and the previous database is being put back.
+    RollingBack,
+}
+
+/// The contents of the state file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RestoreState {
+    phase: Phase,
+    /// Whether there was a database before the restore (false on a new install).
+    had_previous: bool,
+}
+
+impl RestoreState {
+    fn text(self) -> &'static str {
+        match (self.phase, self.had_previous) {
+            (Phase::Unconfirmed, true) => "unconfirmed previous",
+            (Phase::Unconfirmed, false) => "unconfirmed fresh",
+            (Phase::RollingBack, true) => "rolling-back previous",
+            (Phase::RollingBack, false) => "rolling-back fresh",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let state = |phase, had_previous| {
+            Some(RestoreState {
+                phase,
+                had_previous,
+            })
+        };
+        match text.trim() {
+            "unconfirmed previous" => state(Phase::Unconfirmed, true),
+            "unconfirmed fresh" => state(Phase::Unconfirmed, false),
+            "rolling-back previous" => state(Phase::RollingBack, true),
+            "rolling-back fresh" => state(Phase::RollingBack, false),
+            _ => None,
+        }
+    }
+}
+
+/// What startup found and did.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    /// No restore was waiting.
+    None,
+    /// The backup is in place. The caller must confirm or reject it.
+    Applied,
+    /// An earlier launch rejected the backup; putting the old data back is now finished.
+    RolledBack,
+    /// The backup was not applied, for the reason given. The data is untouched.
+    Abandoned(String),
+}
+
+fn failed(action: &str, error: impl std::fmt::Display) -> String {
+    format!("{action}: {error}")
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn read_state(files: &impl Files, dir: &Path) -> Result<Option<RestoreState>, String> {
+    let Some(text) = files
+        .read(&dir.join(STATE))
+        .map_err(|error| failed("Could not read the restore's progress", error))?
+    else {
+        return Ok(None);
+    };
+    RestoreState::parse(&text)
+        .map(Some)
+        .ok_or_else(|| "The restore's progress file could not be understood.".to_string())
+}
+
+fn write_state(files: &impl Files, dir: &Path, state: RestoreState) -> Result<(), String> {
+    files
+        .write(&dir.join(STATE), state.text())
+        .map_err(|error| failed("Could not record the restore's progress", error))
+}
+
+/// Remove the side files of the database at `main`.
+fn remove_side_files(files: &impl Files, main: &Path) -> Result<(), String> {
+    for side in SIDES {
+        files
+            .remove(&with_suffix(main, side))
+            .map_err(|error| failed("Could not clear a leftover database file", error))?;
+    }
+    Ok(())
+}
+
+/// Open the database at `live` so that SQLite recovers anything its side files
+/// hold, write a complete copy of it to `copy`, and close it cleanly, after
+/// which the main file is whole on its own.
+async fn copy_and_settle(live: &Path, copy: &Path) -> Result<(), String> {
+    let copy_text = copy
+        .to_str()
+        .ok_or_else(|| "The data folder's path cannot be used.".to_string())?;
+    let mut connection = SqliteConnectOptions::new()
+        .filename(live)
+        .create_if_missing(false)
+        .connect()
+        .await
+        .map_err(|error| error.to_string())?;
+    let result = async {
+        sqlx::query("VACUUM INTO ?")
+            .bind(copy_text)
+            .execute(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?;
+        // In WAL mode, move everything into the main file. (Outside WAL mode
+        // this reports nothing to do.)
+        let checkpoint = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(&mut connection)
+            .await
+            .map_err(|error| error.to_string())?;
+        let busy: i64 = checkpoint.get(0);
+        if busy != 0 {
+            return Err("The database is in use by another program.".to_string());
+        }
+        Ok(())
+    }
+    .await;
+    let closed = connection.close().await.map_err(|error| error.to_string());
+    result.and(closed)
+}
+
+/// Put the previous database back (or, on a new install, remove the rejected
+/// one). Every step can be repeated, so a launch that finds the state file
+/// saying "rolling back" simply runs this again.
+fn finish_rollback(files: &impl Files, dir: &Path, had_previous: bool) -> Result<(), String> {
+    let live = dir.join(LIVE);
+    // These belong to the rejected database.
+    remove_side_files(files, &live)?;
+    if had_previous {
+        let aside = dir.join(ASIDE);
+        let waiting = files
+            .exists(&aside)
+            .map_err(|error| failed("Could not check for your previous data", error))?;
+        // Not there means an earlier attempt already moved it back.
+        if waiting {
+            files
+                .rename(&aside, &live)
+                .map_err(|error| failed("Could not put your previous data back", error))?;
+        }
+    } else {
+        files
+            .remove(&live)
+            .map_err(|error| failed("Could not remove the backup that could not be used", error))?;
+    }
+    files
+        .remove(&dir.join(STATE))
+        .map_err(|error| failed("Could not finish putting your previous data back", error))
+}
+
+/// Run at startup, before the database is opened.
+async fn begin(files: &impl Files, dir: &Path) -> Result<Outcome, String> {
+    let uncertain = |error: io::Error| failed("Could not check the data folder", error);
+    if !files.exists(dir).map_err(uncertain)? {
+        return Ok(Outcome::None); // a first run: the folder is made when the database is
+    }
+    let state = read_state(files, dir)?;
+    let pending = dir.join(PENDING);
+    let staged = files.exists(&pending).map_err(uncertain)?;
+
+    match state {
+        Some(RestoreState {
+            phase: Phase::RollingBack,
+            had_previous,
+        }) => {
+            finish_rollback(files, dir, had_previous)?;
+            return Ok(Outcome::RolledBack);
+        }
+        // The swap was made at an earlier launch and never confirmed.
+        Some(_) if !staged => return Ok(Outcome::Applied),
+        _ => {}
+    }
+
+    // Never finished being written, or only ever a copy for checking.
+    let candidate = dir.join(CANDIDATE);
+    let _ = files.remove(&dir.join(STAGING));
+    let _ = files.remove(&candidate);
+    let _ = remove_side_files(files, &candidate);
+    let _ = files.remove(&dir.join(ASIDE_PARTIAL));
+
+    let aside = dir.join(ASIDE);
+    if !staged {
+        // Nothing to do. What an earlier, confirmed restore left is only clutter.
+        let _ = files.remove(&aside);
+        return Ok(Outcome::None);
+    }
+
+    let live = dir.join(LIVE);
+    let had_previous = files.exists(&live).map_err(uncertain)?;
+    if had_previous {
+        let partial = dir.join(ASIDE_PARTIAL);
+        if let Err(reason) = copy_and_settle(&live, &partial).await {
+            // The current data cannot be kept safe, so it is not replaced.
+            let _ = files.remove(&partial);
+            files
+                .remove(&dir.join(STATE))
+                .and_then(|()| files.remove(&pending))
+                .map_err(|error| failed("Could not withdraw the restore", error))?;
+            return Ok(Outcome::Abandoned(reason));
+        }
+        files
+            .rename(&partial, &aside)
+            .map_err(|error| failed("Could not keep a copy of your current data", error))?;
+    } else {
+        // One left by an earlier restore would be taken for this restore's.
+        files
+            .remove(&aside)
+            .map_err(|error| failed("Could not clear a leftover database file", error))?;
+    }
+    write_state(
+        files,
+        dir,
+        RestoreState {
+            phase: Phase::Unconfirmed,
+            had_previous,
+        },
+    )?;
+    // SQLite closed the old database cleanly above, so anything still beside
+    // it holds nothing the main file lacks, and must not meet the new file.
+    remove_side_files(files, &live)?;
+    files
+        .rename(&pending, &live)
+        .map_err(|error| failed("Could not move the backup into place", error))?;
+    Ok(Outcome::Applied)
+}
+
+/// The restored database opened, upgraded and passed its checks.
+fn confirm(files: &impl Files, dir: &Path) -> Result<(), String> {
+    // The state file first: from here on nothing can undo the restore.
+    files
+        .remove(&dir.join(STATE))
+        .map_err(|error| failed("Could not record that the restore is complete", error))?;
+    let _ = files.remove(&dir.join(ASIDE)); // cleared at a later launch if not now
+    Ok(())
+}
+
+/// The restored database could not be used: put the previous one back.
+/// Returns whether there was previous data to put back.
+fn reject(files: &impl Files, dir: &Path) -> Result<bool, String> {
+    let Some(state) = read_state(files, dir)? else {
+        return Err("No restore is waiting to be undone.".to_string());
+    };
+    if state.had_previous && state.phase == Phase::Unconfirmed {
+        let kept = files
+            .exists(&dir.join(ASIDE))
+            .map_err(|error| failed("Could not check for your previous data", error))?;
+        if !kept {
+            // Never discard the only database there is.
+            return Err("The copy of your previous data could not be found.".to_string());
+        }
+    }
+    // Recorded before anything is touched, so that a launch which finds this
+    // half done finishes it instead of trying the rejected backup again.
+    write_state(
+        files,
+        dir,
+        RestoreState {
+            phase: Phase::RollingBack,
+            had_previous: state.had_previous,
+        },
+    )?;
+    finish_rollback(files, dir, state.had_previous)?;
+    Ok(state.had_previous)
+}
+
+/// Withdraw a staged restore that has not been applied.
+fn cancel_staged(files: &impl Files, dir: &Path) -> Result<(), String> {
+    let _ = files.remove(&dir.join(STAGING));
+    let pending = dir.join(PENDING);
+    files
+        .remove(&pending)
+        .and_then(|()| files.exists(&pending))
+        .map_err(|error| error.to_string())
+        .and_then(|still_there| match still_there {
+            false => Ok(()),
+            true => Err("the staged backup is still in place".to_string()),
+        })
+}
+
+fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map_err(|error| failed("Could not find the app's data folder", error))
+}
+
+/// Close the live database if the webview has it open (after a page reload it
+/// still is), so that no connection holds the files being replaced.
+async fn close_live_database(db_instances: &DbInstances) {
+    let loaded = db_instances.0.write().await.remove(LIVE_DB);
+    if let Some(DbPool::Sqlite(pool)) = loaded {
+        pool.close().await;
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupRestore {
+    /// `none`, `applied`, `rolledBack` or `abandoned`.
+    outcome: &'static str,
+    /// Why the restore was abandoned.
+    reason: Option<String>,
+}
+
+/// Apply a staged restore, or pick up one an earlier launch left unfinished.
+/// Call before opening the database. On `applied`, open the database and then
+/// call `confirm_restore` or `reject_restore`. On an error, do not open it.
+#[tauri::command]
+pub async fn begin_restore_at_startup<R: Runtime>(
+    app: AppHandle<R>,
+    db_instances: State<'_, DbInstances>,
+) -> Result<StartupRestore, String> {
+    close_live_database(&db_instances).await;
+    let outcome = begin(&Disk::PATIENT, &data_dir(&app)?).await?;
+    Ok(match outcome {
+        Outcome::None => StartupRestore {
+            outcome: "none",
+            reason: None,
+        },
+        Outcome::Applied => StartupRestore {
+            outcome: "applied",
+            reason: None,
+        },
+        Outcome::RolledBack => StartupRestore {
+            outcome: "rolledBack",
+            reason: None,
+        },
+        Outcome::Abandoned(reason) => StartupRestore {
+            outcome: "abandoned",
+            reason: Some(reason),
+        },
+    })
+}
+
+/// The restored database is good: make the restore permanent.
+#[tauri::command]
+pub fn confirm_restore<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    confirm(&Disk::PATIENT, &data_dir(&app)?)
+}
+
+/// The restored database cannot be used: put the previous data back. Returns
+/// whether there was previous data (there is none on a new install).
+#[tauri::command]
+pub async fn reject_restore<R: Runtime>(
+    app: AppHandle<R>,
+    db_instances: State<'_, DbInstances>,
+) -> Result<bool, String> {
+    close_live_database(&db_instances).await;
+    reject(&Disk::PATIENT, &data_dir(&app)?)
+}
+
+/// Withdraw a staged restore, for when the app could not restart to apply it.
+#[tauri::command]
+pub fn cancel_staged_restore<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    cancel_staged(&Disk { attempts: 8 }, &data_dir(&app)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::sqlite::SqliteConnection;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const QUICK: Disk = Disk { attempts: 1 };
+
+    /// The disk, except that the Nth operation (checks and reads included)
+    /// fails without doing anything, as if the app had stopped there.
+    struct StopsAt {
+        operation: usize,
+        done: AtomicUsize,
+    }
+
+    impl StopsAt {
+        fn new(operation: usize) -> Self {
+            Self {
+                operation,
+                done: AtomicUsize::new(0),
+            }
+        }
+
+        fn step(&self) -> io::Result<()> {
+            if self.done.fetch_add(1, Ordering::SeqCst) + 1 == self.operation {
+                return Err(io::Error::other("stopped here"));
+            }
+            Ok(())
+        }
+
+        fn reached(&self) -> bool {
+            self.done.load(Ordering::SeqCst) >= self.operation
+        }
+    }
+
+    impl Files for StopsAt {
+        fn exists(&self, path: &Path) -> io::Result<bool> {
+            self.step()?;
+            QUICK.exists(path)
+        }
+        fn remove(&self, path: &Path) -> io::Result<()> {
+            self.step()?;
+            QUICK.remove(path)
+        }
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.step()?;
+            QUICK.rename(from, to)
+        }
+        fn write(&self, path: &Path, contents: &str) -> io::Result<()> {
+            self.step()?;
+            QUICK.write(path, contents)
+        }
+        fn read(&self, path: &Path) -> io::Result<Option<String>> {
+            self.step()?;
+            QUICK.read(path)
+        }
+    }
+
+    /// A fresh, empty folder for one test, removed when the guard drops.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            // Tests run side by side and share fixture names, so each folder gets its own number.
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "invoice-restore-test-{name}-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).expect("create test folder");
+            Self(path)
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.join(name)
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(&self.0)
+                .expect("read folder")
+                .map(|entry| {
+                    entry
+                        .expect("entry")
+                        .file_name()
+                        .into_string()
+                        .expect("name")
+                })
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn open(file: &Path) -> SqliteConnection {
+        SqliteConnectOptions::new()
+            .filename(file)
+            .create_if_missing(true)
+            .connect()
+            .await
+            .expect("open database")
+    }
+
+    async fn run(connection: &mut SqliteConnection, sql: &str) {
+        sqlx::query(sql)
+            .execute(connection)
+            .await
+            .unwrap_or_else(|error| panic!("{sql}: {error}"));
+    }
+
+    /// A single-file database holding `notes`.
+    async fn database(file: &Path, notes: &[&str]) {
+        let mut connection = open(file).await;
+        run(&mut connection, "CREATE TABLE notes (text TEXT NOT NULL)").await;
+        for note in notes {
+            sqlx::query("INSERT INTO notes (text) VALUES (?)")
+                .bind(note)
+                .execute(&mut connection)
+                .await
+                .expect("insert");
+        }
+        connection.close().await.expect("close");
+    }
+
+    /// Every note in the database at `file`, after checking it is sound.
+    async fn notes_in(file: &Path) -> Vec<String> {
+        let mut connection = SqliteConnectOptions::new()
+            .filename(file)
+            .create_if_missing(false)
+            .connect()
+            .await
+            .expect("open database");
+        let check: String = sqlx::query("PRAGMA integrity_check")
+            .fetch_one(&mut connection)
+            .await
+            .expect("integrity check")
+            .get(0);
+        assert_eq!(check, "ok");
+        let notes = sqlx::query("SELECT text FROM notes ORDER BY rowid")
+            .fetch_all(&mut connection)
+            .await
+            .expect("read notes")
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        connection.close().await.expect("close");
+        notes
+    }
+
+    const NEW: [&str; 1] = ["restored"];
+
+    /// How the old database was left when the app last stopped.
+    #[derive(Clone, Copy, Debug)]
+    enum Left {
+        /// Closed normally: a single file.
+        Clean,
+        /// Its newest note is only in the `-wal`.
+        ChangesInWal,
+        /// Stopped in the middle of a change: the main file is half rewritten
+        /// and the `-journal` holds what is needed to undo that.
+        HalfWrittenWithJournal,
+    }
+
+    const EVERY_WAY_LEFT: [Left; 3] = [
+        Left::Clean,
+        Left::ChangesInWal,
+        Left::HalfWrittenWithJournal,
+    ];
+
+    /// Put an old database, left as described, at `dir/invoice.db`, and return
+    /// the notes a correct reading of it gives.
+    async fn old_database(folder: &Folder, left: Left) -> Vec<String> {
+        let live = folder.path(LIVE);
+        match left {
+            Left::Clean => {
+                database(&live, &["old one", "old two"]).await;
+                vec!["old one".into(), "old two".into()]
+            }
+            Left::ChangesInWal => {
+                let work = Folder::new("fixture-wal");
+                let file = work.path(LIVE);
+                let mut connection = open(&file).await;
+                run(&mut connection, "PRAGMA journal_mode = WAL").await;
+                run(&mut connection, "PRAGMA wal_autocheckpoint = 0").await;
+                run(&mut connection, "CREATE TABLE notes (text TEXT NOT NULL)").await;
+                run(&mut connection, "INSERT INTO notes VALUES ('old one')").await;
+                run(&mut connection, "PRAGMA wal_checkpoint(TRUNCATE)").await;
+                run(&mut connection, "INSERT INTO notes VALUES ('old two')").await;
+                // As the files are while the app is running: copy them as a
+                // sudden stop would leave them.
+                fs::copy(&file, &live).expect("copy main file");
+                fs::copy(with_suffix(&file, "-wal"), with_suffix(&live, "-wal")).expect("copy wal");
+                connection.close().await.expect("close");
+                assert_eq!(
+                    notes_in(&{
+                        let alone = work.path("main-file-alone.db");
+                        fs::copy(&live, &alone).expect("copy");
+                        alone
+                    })
+                    .await,
+                    ["old one"],
+                    "the fixture's newest note must be in the -wal only"
+                );
+                vec!["old one".into(), "old two".into()]
+            }
+            Left::HalfWrittenWithJournal => {
+                let work = Folder::new("fixture-journal");
+                let file = work.path(LIVE);
+                let mut connection = open(&file).await;
+                run(&mut connection, "PRAGMA journal_mode = DELETE").await;
+                run(&mut connection, "CREATE TABLE notes (text TEXT NOT NULL)").await;
+                run(
+                    &mut connection,
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400) \
+                     INSERT INTO notes SELECT 'old ' || i || ' ' || hex(zeroblob(400)) FROM n",
+                )
+                .await;
+                let before: Vec<String> = sqlx::query("SELECT text FROM notes ORDER BY rowid")
+                    .fetch_all(&mut connection)
+                    .await
+                    .expect("read")
+                    .iter()
+                    .map(|row| row.get(0))
+                    .collect();
+                // A tiny cache makes SQLite write changed pages into the main
+                // file before the transaction ends.
+                run(&mut connection, "PRAGMA cache_size = 5").await;
+                run(&mut connection, "BEGIN").await;
+                run(
+                    &mut connection,
+                    "UPDATE notes SET text = 'half-written ' || text",
+                )
+                .await;
+                fs::copy(&file, &live).expect("copy main file");
+                fs::copy(
+                    with_suffix(&file, "-journal"),
+                    with_suffix(&live, "-journal"),
+                )
+                .expect("copy journal");
+                run(&mut connection, "ROLLBACK").await;
+                connection.close().await.expect("close");
+                let main_file_alone = fs::read(&live).expect("read");
+                assert_ne!(
+                    main_file_alone,
+                    fs::read(&file).expect("read"),
+                    "the fixture's main file must hold part of the unfinished change"
+                );
+                before
+            }
+        }
+    }
+
+    async fn stage(folder: &Folder) {
+        database(&folder.path(PENDING), &NEW).await;
+    }
+
+    #[test]
+    fn the_state_file_round_trips_and_rejects_anything_else() {
+        for phase in [Phase::Unconfirmed, Phase::RollingBack] {
+            for had_previous in [true, false] {
+                let state = RestoreState {
+                    phase,
+                    had_previous,
+                };
+                assert_eq!(RestoreState::parse(state.text()), Some(state));
+            }
+        }
+        assert_eq!(RestoreState::parse(""), None);
+        assert_eq!(RestoreState::parse("unconfirmed"), None);
+    }
+
+    #[sqlx::test]
+    async fn nothing_staged_changes_nothing() {
+        let folder = Folder::new("nothing");
+        database(&folder.path(LIVE), &["old"]).await;
+        fs::write(folder.path(STAGING), b"half a backup").expect("leftover");
+        fs::write(folder.path(ASIDE), b"left by an earlier restore").expect("leftover");
+
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::None));
+
+        assert_eq!(folder.names(), [LIVE]);
+        assert_eq!(notes_in(&folder.path(LIVE)).await, ["old"]);
+    }
+
+    #[sqlx::test]
+    async fn a_folder_that_does_not_exist_yet_is_a_first_run() {
+        let folder = Folder::new("first-run");
+        assert_eq!(
+            begin(&QUICK, &folder.path("not-made-yet")).await,
+            Ok(Outcome::None)
+        );
+    }
+
+    #[sqlx::test]
+    async fn swaps_the_backup_in_and_keeps_the_old_data_until_confirmed() {
+        for left in EVERY_WAY_LEFT {
+            let folder = Folder::new("swap");
+            let old = old_database(&folder, left).await;
+            stage(&folder).await;
+
+            assert_eq!(
+                begin(&QUICK, &folder.0).await,
+                Ok(Outcome::Applied),
+                "{left:?}"
+            );
+
+            assert_eq!(folder.names(), [ASIDE, LIVE, STATE], "{left:?}");
+            assert_eq!(notes_in(&folder.path(ASIDE)).await, old, "{left:?}");
+            confirm(&QUICK, &folder.0).expect("confirm");
+            assert_eq!(folder.names(), [LIVE], "{left:?}");
+            assert_eq!(notes_in(&folder.path(LIVE)).await, NEW, "{left:?}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn rejecting_puts_all_of_the_old_data_back() {
+        for left in EVERY_WAY_LEFT {
+            let folder = Folder::new("reject");
+            let old = old_database(&folder, left).await;
+            stage(&folder).await;
+            assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+            // Opening the backup left files of its own beside it.
+            for side in SIDES {
+                fs::write(with_suffix(&folder.path(LIVE), side), b"the backup's").expect("side");
+            }
+
+            assert_eq!(reject(&QUICK, &folder.0), Ok(true), "{left:?}");
+
+            assert_eq!(folder.names(), [LIVE], "{left:?}");
+            assert_eq!(notes_in(&folder.path(LIVE)).await, old, "{left:?}");
+            assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::None));
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_new_install_can_restore_and_can_reject() {
+        let folder = Folder::new("fresh-confirm");
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+        confirm(&QUICK, &folder.0).expect("confirm");
+        assert_eq!(folder.names(), [LIVE]);
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+
+        let folder = Folder::new("fresh-reject");
+        fs::write(folder.path(PENDING), b"not a database").expect("pending");
+        fs::write(folder.path(ASIDE), b"left by an earlier restore").expect("leftover");
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+        // Nothing to go back to, so the unusable file is simply removed.
+        assert_eq!(reject(&QUICK, &folder.0), Ok(false));
+        assert!(folder.names().is_empty());
+    }
+
+    #[sqlx::test]
+    async fn data_that_cannot_be_copied_first_is_not_replaced() {
+        let folder = Folder::new("abandon");
+        fs::write(folder.path(LIVE), b"not a database, but all there is").expect("live");
+        stage(&folder).await;
+
+        let outcome = begin(&QUICK, &folder.0).await.expect("begin");
+
+        assert!(matches!(outcome, Outcome::Abandoned(_)), "{outcome:?}");
+        assert_eq!(folder.names(), [LIVE]);
+        assert_eq!(
+            fs::read(folder.path(LIVE)).expect("read"),
+            b"not a database, but all there is"
+        );
+    }
+
+    #[sqlx::test]
+    async fn a_confirmed_restore_is_never_undone() {
+        let folder = Folder::new("confirmed");
+        old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+        // Confirmed, but the old copy could not be cleared away.
+        let stops = StopsAt::new(2);
+        confirm(&stops, &folder.0).expect("confirmed all the same");
+        assert_eq!(folder.names(), [ASIDE, LIVE]);
+
+        assert_eq!(
+            reject(&QUICK, &folder.0),
+            Err("No restore is waiting to be undone.".to_string())
+        );
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::None));
+        assert_eq!(folder.names(), [LIVE]);
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+    }
+
+    #[sqlx::test]
+    async fn a_restore_that_cannot_be_confirmed_stays_open_to_rejection() {
+        let folder = Folder::new("unconfirmed");
+        let old = old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+
+        assert!(confirm(&StopsAt::new(1), &folder.0).is_err());
+
+        // The caller must not let the app be used; the next launch asks again.
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+        assert_eq!(reject(&QUICK, &folder.0), Ok(true));
+        assert_eq!(notes_in(&folder.path(LIVE)).await, old);
+    }
+
+    #[sqlx::test]
+    async fn the_previous_data_is_never_discarded_when_its_copy_is_missing() {
+        let folder = Folder::new("no-copy");
+        old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+        fs::remove_file(folder.path(ASIDE)).expect("remove");
+
+        assert!(reject(&QUICK, &folder.0).is_err());
+
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+    }
+
+    #[sqlx::test]
+    async fn a_progress_file_that_cannot_be_understood_stops_the_startup() {
+        let folder = Folder::new("garbled");
+        database(&folder.path(LIVE), &["old"]).await;
+        stage(&folder).await;
+        fs::write(folder.path(STATE), b"???").expect("state");
+
+        assert!(begin(&QUICK, &folder.0).await.is_err());
+
+        assert_eq!(folder.names(), [LIVE, PENDING, STATE]);
+    }
+
+    /// Stop the swap at each operation in turn (a failed check counts), then
+    /// start again with nothing failing, and confirm or reject the backup.
+    /// The books must end up exactly the restored ones or exactly the old
+    /// ones, however the old database had been left.
+    #[sqlx::test]
+    async fn stopping_anywhere_in_the_swap_leaves_whole_books() {
+        for left in EVERY_WAY_LEFT {
+            for accept in [true, false] {
+                for operation in 1.. {
+                    let folder = Folder::new("swap-stops");
+                    let old = old_database(&folder, left).await;
+                    stage(&folder).await;
+                    let label = format!("{left:?}, stopped at {operation}, accept {accept}");
+
+                    let stops = StopsAt::new(operation);
+                    let first = begin(&stops, &folder.0).await;
+                    if !stops.reached() {
+                        assert_eq!(first, Ok(Outcome::Applied), "{label}");
+                        break; // every operation has had its turn
+                    }
+
+                    assert_eq!(
+                        begin(&QUICK, &folder.0).await,
+                        Ok(Outcome::Applied),
+                        "{label}"
+                    );
+                    if accept {
+                        confirm(&QUICK, &folder.0).expect("confirm");
+                    } else {
+                        assert_eq!(reject(&QUICK, &folder.0), Ok(true), "{label}");
+                    }
+                    assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::None), "{label}");
+                    assert_eq!(folder.names(), [LIVE], "{label}");
+                    let expected: Vec<String> = match accept {
+                        true => NEW.iter().map(|note| note.to_string()).collect(),
+                        false => old,
+                    };
+                    assert_eq!(notes_in(&folder.path(LIVE)).await, expected, "{label}");
+                }
+            }
+        }
+    }
+
+    /// Stop a rejection at each operation in turn. The next launch must end
+    /// with the old books whole, and once the rollback has been recorded it
+    /// must finish it without being asked.
+    #[sqlx::test]
+    async fn stopping_anywhere_in_a_rejection_still_ends_with_the_old_books() {
+        for operation in 1.. {
+            let folder = Folder::new("reject-stops");
+            let old = old_database(&folder, Left::ChangesInWal).await;
+            stage(&folder).await;
+            assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::Applied));
+            for side in SIDES {
+                fs::write(with_suffix(&folder.path(LIVE), side), b"the backup's").expect("side");
+            }
+
+            let stops = StopsAt::new(operation);
+            let first = reject(&stops, &folder.0);
+            if !stops.reached() {
+                assert_eq!(first, Ok(true));
+                break;
+            }
+            assert!(first.is_err(), "stopped at {operation}");
+            let recorded = fs::read_to_string(folder.path(STATE)).ok();
+
+            match begin(&QUICK, &folder.0).await.expect("next launch") {
+                Outcome::RolledBack => {}
+                Outcome::Applied => {
+                    // Stopped before the rollback was recorded: the backup is tried again.
+                    assert_eq!(recorded.as_deref(), Some("unconfirmed previous"));
+                    assert_eq!(reject(&QUICK, &folder.0), Ok(true));
+                }
+                Outcome::None => {
+                    // Stopped at the very last step, with the old books already back.
+                    assert_eq!(recorded, None, "stopped at {operation}");
+                }
+                other => panic!("stopped at {operation}: {other:?}"),
+            }
+            assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::None));
+            assert_eq!(folder.names(), [LIVE], "stopped at {operation}");
+            assert_eq!(
+                notes_in(&folder.path(LIVE)).await,
+                old,
+                "stopped at {operation}"
+            );
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_staged_restore_can_be_withdrawn() {
+        let folder = Folder::new("cancel");
+        database(&folder.path(LIVE), &["old"]).await;
+        stage(&folder).await;
+        fs::write(folder.path(STAGING), b"half a backup").expect("staging");
+
+        cancel_staged(&QUICK, &folder.0).expect("cancel");
+
+        assert_eq!(folder.names(), [LIVE]);
+        assert_eq!(begin(&QUICK, &folder.0).await, Ok(Outcome::None));
+        // And when it cannot be, the caller is told.
+        stage(&folder).await;
+        assert!(cancel_staged(&StopsAt::new(2), &folder.0).is_err());
+        assert_eq!(folder.names(), [LIVE, PENDING]);
+    }
+}

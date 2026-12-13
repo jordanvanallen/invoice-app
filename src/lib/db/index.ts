@@ -1,11 +1,10 @@
 import { writable } from 'svelte/store';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Db } from './db';
 import { createTauriDb } from './tauri-adapter';
 import { runMigrations } from './migrate';
 import { INTEGRITY_CHECK_SQL } from './backup';
-import { appDataSwapFiles, applyPendingRestore, type AppliedRestore } from './restore-swap';
-import { errorMessage } from '../ui/errorMessage';
+import { openAfterStartupRestore, type StartupRestore } from './startup-restore';
 
 const LIVE_DB = 'sqlite:invoice.db';
 
@@ -18,7 +17,7 @@ let dbPromise: Promise<Db> | null = null;
 export const restoreNotice = writable('');
 
 /** Open the live database, bring it up to the current schema, and check it. */
-async function openChecked(): Promise<Db> {
+async function openChecked(): Promise<Db & { close(): Promise<void> }> {
   const db = await createTauriDb(LIVE_DB);
   try {
     await runMigrations(db);
@@ -35,45 +34,18 @@ async function openChecked(): Promise<Db> {
 }
 
 /**
- * If a restore was staged before the last relaunch, swap it in, and keep the
- * previous database until the restored one has opened, upgraded and passed its
- * check. If it does not, the previous database is put back and opened instead.
+ * Open the database, first letting the native side apply a restore that was
+ * staged before the last relaunch (see ./startup-restore).
  */
-async function openAfterPendingRestore(): Promise<Db> {
-  let applied: AppliedRestore | null;
-  try {
-    const files = await appDataSwapFiles().catch(() => null); // null outside the desktop app
-    applied = files ? await applyPendingRestore(files) : null;
-  } catch (error) {
-    // Do not open anything: with the files part-way through a swap, opening
-    // would create a new, empty database where the real one belongs. The next
-    // launch picks the swap up where it stopped.
-    throw new Error(
-      `The restore could not be finished (${errorMessage(error)}). Your data has not been lost. `
-      + 'Close the app and open it again.',
-    );
-  }
-  if (!applied) return openChecked();
-
-  let db: Db;
-  try {
-    db = await openChecked();
-  } catch (error) {
-    try {
-      await applied.rollback();
-    } catch (rollbackError) {
-      throw new Error(
-        `The backup could not be opened (${errorMessage(error)}), and your previous data could not be put back yet `
-        + `(${errorMessage(rollbackError)}). It has not been lost. Close the app and open it again.`,
-      );
-    }
-    restoreNotice.set(
-      `The backup could not be used (${errorMessage(error)}), so nothing was restored. Your data is as it was.`,
-    );
-    return openChecked();
-  }
-  await applied.commit().catch(() => {}); // a leftover is cleared at the next launch
-  return db;
+function openAfterPendingRestore(): Promise<Db> {
+  if (!isTauri()) return openChecked(); // nothing can be staged outside the desktop app
+  return openAfterStartupRestore({
+    begin: () => invoke<StartupRestore>('begin_restore_at_startup'),
+    open: openChecked,
+    confirm: () => invoke<void>('confirm_restore'),
+    reject: () => invoke<boolean>('reject_restore'),
+    notify: (message) => restoreNotice.set(message),
+  });
 }
 
 /** Open the on-disk DB once, run migrations, verify integrity. Memoized. */

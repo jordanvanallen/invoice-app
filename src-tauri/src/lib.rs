@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod backup;
 mod database;
+mod restore;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -27,7 +28,11 @@ pub fn run() {
             greet,
             database::execute_sqlite_transaction,
             backup::copy_sqlite_database,
-            backup::list_dated_backups
+            backup::list_dated_backups,
+            restore::begin_restore_at_startup,
+            restore::confirm_restore,
+            restore::reject_restore,
+            restore::cancel_staged_restore
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

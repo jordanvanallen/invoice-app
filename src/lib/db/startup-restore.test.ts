@@ -1,0 +1,105 @@
+import { describe, expect, test } from 'vitest';
+import { openAfterStartupRestore, type StartupRestore } from './startup-restore';
+
+/** A stand-in for the native side and the database, recording what was asked of it. */
+function startup(options: {
+  outcome?: StartupRestore['outcome'];
+  beginFails?: boolean;
+  /** Whether each successive open works. */
+  opens?: boolean[];
+  confirmFails?: boolean;
+  rejectFails?: boolean;
+  hadPrevious?: boolean;
+}) {
+  const calls: string[] = [];
+  const notices: string[] = [];
+  const opens = [...(options.opens ?? [true])];
+  let openDatabases = 0;
+  const steps = {
+    begin: async (): Promise<StartupRestore> => {
+      calls.push('begin');
+      if (options.beginFails) throw new Error('folder unreadable');
+      return { outcome: options.outcome ?? 'none', reason: options.outcome === 'abandoned' ? 'disk full' : null };
+    },
+    open: async () => {
+      calls.push('open');
+      if (opens.shift() === false) throw new Error('not a database');
+      openDatabases += 1;
+      return { close: async () => { calls.push('close'); openDatabases -= 1; } };
+    },
+    confirm: async () => {
+      calls.push('confirm');
+      if (options.confirmFails) throw new Error('file busy');
+    },
+    reject: async () => {
+      calls.push('reject');
+      if (options.rejectFails) throw new Error('file busy');
+      return options.hadPrevious ?? true;
+    },
+    notify: (message: string) => { notices.push(message); },
+  };
+  return { steps, calls, notices, openDatabases: () => openDatabases };
+}
+
+describe('opening the database at startup', () => {
+  test('nothing waiting: the database is simply opened', async () => {
+    const app = startup({});
+    await openAfterStartupRestore(app.steps);
+    expect(app.calls).toEqual(['begin', 'open']);
+    expect(app.notices).toEqual([]);
+  });
+
+  test('when the files cannot be settled, nothing is opened', async () => {
+    const app = startup({ beginFails: true });
+    await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/has not been lost\. Close the app and open it again/);
+    expect(app.calls).toEqual(['begin']);
+  });
+
+  test('a restore that opens is confirmed before the app is used', async () => {
+    const app = startup({ outcome: 'applied' });
+    await openAfterStartupRestore(app.steps);
+    expect(app.calls).toEqual(['begin', 'open', 'confirm']);
+    expect(app.notices).toEqual([]);
+    expect(app.openDatabases()).toBe(1);
+  });
+
+  test('a restore that cannot be confirmed is not opened for use', async () => {
+    const app = startup({ outcome: 'applied', confirmFails: true });
+    await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/could not finish recording that \(file busy\)/);
+    // Closed again: nothing can be entered into books a later launch might still replace.
+    expect(app.calls).toEqual(['begin', 'open', 'confirm', 'close']);
+    expect(app.openDatabases()).toBe(0);
+  });
+
+  test('a restore that will not open is rejected, and the previous data opened instead', async () => {
+    const app = startup({ outcome: 'applied', opens: [false, true] });
+    await openAfterStartupRestore(app.steps);
+    expect(app.calls).toEqual(['begin', 'open', 'reject', 'open']);
+    expect(app.notices).toEqual(['The backup could not be used (not a database), so nothing was restored. Your data is as it was.']);
+  });
+
+  test('on a new install there is no previous data to speak of', async () => {
+    const app = startup({ outcome: 'applied', opens: [false, true], hadPrevious: false });
+    await openAfterStartupRestore(app.steps);
+    expect(app.notices[0]).toMatch(/nothing was restored\. The app is as it was before\.$/);
+  });
+
+  test('when the previous data cannot be put back yet, nothing is opened', async () => {
+    const app = startup({ outcome: 'applied', opens: [false, true], rejectFails: true });
+    await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/could not be put back yet \(file busy\)\. It has not been lost/);
+    expect(app.calls).toEqual(['begin', 'open', 'reject']);
+    expect(app.openDatabases()).toBe(0);
+  });
+
+  test('a rollback finished by this launch, or a restore that was abandoned, is reported', async () => {
+    const rolledBack = startup({ outcome: 'rolledBack' });
+    await openAfterStartupRestore(rolledBack.steps);
+    expect(rolledBack.calls).toEqual(['begin', 'open']);
+    expect(rolledBack.notices).toEqual(['The backup could not be used, so nothing was restored. Your data is as it was.']);
+
+    const abandoned = startup({ outcome: 'abandoned' });
+    await openAfterStartupRestore(abandoned.steps);
+    expect(abandoned.calls).toEqual(['begin', 'open']);
+    expect(abandoned.notices[0]).toContain('could not be set aside first (disk full)');
+  });
+});

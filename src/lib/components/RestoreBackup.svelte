@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { pickBackupFile, validateBackupFile, commitRestore, SafetyCopyError, type CheckedBackup } from '$lib/stores/restore';
+  import {
+    pickBackupFile, validateBackupFile, commitRestore, SafetyCopyError, RestoreWaitingError, type CheckedBackup,
+  } from '$lib/stores/restore';
   import type { BackupSummary } from '$lib/db/restore';
   import { errorMessage } from '$lib/ui/errorMessage';
 
-  type Step = 'idle' | 'checking' | 'review' | 'no-copy' | 'error' | 'applying';
+  type Step = 'idle' | 'checking' | 'review' | 'no-copy' | 'error' | 'applying' | 'waiting';
   let step = $state<Step>('idle');
   let errorMsg = $state('');
   let summary = $state<BackupSummary | null>(null);
@@ -49,7 +51,7 @@
       errorMsg = errorMessage(e);
       // Nothing has been replaced. Without the safety copy, restoring is the
       // person's call, so ask instead of going ahead or giving up.
-      step = e instanceof SafetyCopyError ? 'no-copy' : 'error';
+      step = e instanceof SafetyCopyError ? 'no-copy' : e instanceof RestoreWaitingError ? 'waiting' : 'error';
     }
   }
 </script>
@@ -105,6 +107,14 @@
         <button onclick={reset}>Cancel</button>
         <button class="danger" onclick={() => apply(true)}>Restore without a copy</button>
       </div>
+    </div>
+
+  {:else if step === 'waiting'}
+    <!-- No way back from here: the backup is staged and could not be withdrawn. -->
+    <div class="panel" role="alert">
+      <h3>Close the app and open it again to finish the restore</h3>
+      <p class="err">⚠ The app could not restart itself: {errorMsg}</p>
+      <p class="warn">Your backup is ready and will replace the data in the app the next time it starts. <b>Close the app now and open it again.</b> Anything you enter before then will be replaced by the backup.</p>
     </div>
 
   {:else if step === 'applying'}

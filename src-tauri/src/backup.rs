@@ -16,7 +16,11 @@ use tauri_plugin_sql::{DbInstances, DbPool};
 /// `invoice-backup-YYYY-MM-DD.db`: one per day, pruned to the newest few.
 const DATED_BACKUP: &str = "invoice-backup-####-##-##.db";
 /// `invoice-before-restore-YYYY-MM-DD-HHMMSS.db`: never overwritten or pruned.
+/// If that name is taken (the clock can show the same second twice), the copy
+/// is written as `…-HHMMSS-2.db`, `-3` and so on.
 const SAFETY_COPY: &str = "invoice-before-restore-####-##-##-######.db";
+/// How many names to try for one safety copy before giving up.
+const SAFETY_COPY_NAMES: u32 = 99;
 
 /// One copy at a time. Lock & Save backs up in the background and Back up now
 /// can be clicked while it runs; two copies of the same day share one
@@ -36,8 +40,15 @@ fn matches_pattern(name: &str, pattern: &str) -> bool {
             })
 }
 
+/// A dated backup's name, with a month and day that can exist.
 fn is_dated_backup(name: &str) -> bool {
-    matches_pattern(name, DATED_BACKUP)
+    if !matches_pattern(name, DATED_BACKUP) {
+        return false;
+    }
+    let number = |from: usize, to: usize| name[from..to].parse::<u32>().unwrap_or(0);
+    let start = "invoice-backup-".len();
+    (1..=12).contains(&number(start + 5, start + 7))
+        && (1..=31).contains(&number(start + 8, start + 10))
 }
 
 fn existing_folder(dir: &str) -> Result<&Path, String> {
@@ -50,32 +61,70 @@ fn existing_folder(dir: &str) -> Result<&Path, String> {
     Ok(path)
 }
 
-/// Dated backups in `dir`, oldest first (the names sort by date).
+/// Dated backup files in `dir`, oldest first (the names sort by date). A
+/// folder that happens to have such a name is not a backup.
 fn dated_backups(dir: &Path) -> Result<Vec<String>, String> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .map_err(|error| format!("Could not read the folder {}: {error}", dir.display()))?
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            entry.file_type().ok()?.is_file().then_some(())?;
+            entry.file_name().into_string().ok()
+        })
         .filter(|name| is_dated_backup(name))
         .collect();
     names.sort();
     Ok(names)
 }
 
-/// Write a consistent copy of the database to `dir/file_name` and return its
-/// path. The copy is made under an in-progress name and only then moved into
-/// place, so a file that already has that name survives, untouched, unless and
-/// until a complete new copy replaces it. With `keep_dated`, older dated
-/// backups beyond that many are then removed.
+/// Claim a name for a safety copy that no file has yet, creating it empty so
+/// that nothing else can take it, and return the name. The finished copy is
+/// then moved over that empty file, never over anyone's data.
+fn claim_safety_copy_name(dir: &Path, file_name: &str) -> Result<String, String> {
+    let stem = file_name.trim_end_matches(".db");
+    for attempt in 1..=SAFETY_COPY_NAMES {
+        let name = match attempt {
+            1 => file_name.to_string(),
+            _ => format!("{stem}-{attempt}.db"),
+        };
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(&name))
+        {
+            Ok(_) => return Ok(name),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Could not create {name} in {}: {error}",
+                    dir.display()
+                ))
+            }
+        }
+    }
+    Err(format!(
+        "Too many copies named like {file_name} already exist."
+    ))
+}
+
+/// Write a consistent copy of the database into `dir` and return its path.
+///
+/// The copy is made under an in-progress name and only then moved into place.
+/// A dated backup replaces the one already made that day, which survives,
+/// untouched, unless and until a complete new copy takes its place; with
+/// `keep_dated`, older dated backups beyond that many are then removed, never
+/// the one just written. A safety copy never replaces anything: if its name is
+/// taken it is given the next free one.
 async fn copy_database(
     pool: &Pool<Sqlite>,
     dir: &Path,
     file_name: &str,
     keep_dated: Option<usize>,
 ) -> Result<PathBuf, String> {
-    if !is_dated_backup(file_name) && !matches_pattern(file_name, SAFETY_COPY) {
+    let safety_copy = matches_pattern(file_name, SAFETY_COPY);
+    if !is_dated_backup(file_name) && !safety_copy {
         return Err(format!("{file_name} is not a backup file name."));
     }
-    let destination = dir.join(file_name);
     let partial = dir.join(format!("{}.partial.db", file_name.trim_end_matches(".db")));
     if partial.exists() {
         // Left by a copy that was interrupted. VACUUM INTO will not overwrite it.
@@ -93,14 +142,31 @@ async fn copy_database(
         let _ = fs::remove_file(&partial);
         return Err(error.to_string());
     }
+    let final_name = match safety_copy {
+        true => match claim_safety_copy_name(dir, file_name) {
+            Ok(name) => name,
+            Err(error) => {
+                let _ = fs::remove_file(&partial);
+                return Err(error);
+            }
+        },
+        false => file_name.to_string(),
+    };
+    let destination = dir.join(&final_name);
     if let Err(error) = fs::rename(&partial, &destination) {
         let _ = fs::remove_file(&partial);
+        if safety_copy {
+            let _ = fs::remove_file(&destination); // the empty file that claimed the name
+        }
         return Err(format!("Could not put the finished copy in place: {error}"));
     }
     if let Some(keep) = keep_dated {
-        // Best effort: the new backup is already safely in place.
+        // Best effort: the new backup is already safely in place. It is kept
+        // whatever its date, so a clock that was set back cannot remove it.
         if let Ok(names) = dated_backups(dir) {
-            for name in names.iter().take(names.len().saturating_sub(keep)) {
+            let others: Vec<&String> = names.iter().filter(|name| **name != final_name).collect();
+            let surplus = others.len().saturating_sub(keep.saturating_sub(1));
+            for name in others.into_iter().take(surplus) {
                 let _ = fs::remove_file(dir.join(name));
             }
         }
@@ -108,7 +174,7 @@ async fn copy_database(
     Ok(destination)
 }
 
-/// Copy the loaded database `db` to `dir/file_name` (see `copy_database`).
+/// Copy the loaded database `db` into `dir` as `file_name` (see `copy_database`).
 #[tauri::command]
 pub async fn copy_sqlite_database(
     db_instances: State<'_, DbInstances>,
@@ -120,11 +186,13 @@ pub async fn copy_sqlite_database(
 ) -> Result<String, String> {
     let _one_at_a_time = lock.0.lock().await;
     let folder = existing_folder(&dir)?;
-    let instances = db_instances.0.read().await;
-    let Some(DbPool::Sqlite(pool)) = instances.get(&db) else {
-        return Err(format!("SQLite database {db} is not loaded."));
+    // Only long enough to take a handle: the copy can be slow on a slow drive,
+    // and holding the list of open databases would keep other calls waiting.
+    let pool = match db_instances.0.read().await.get(&db) {
+        Some(DbPool::Sqlite(pool)) => pool.clone(),
+        _ => return Err(format!("SQLite database {db} is not loaded.")),
     };
-    let path = copy_database(pool, folder, &file_name, keep_dated).await?;
+    let path = copy_database(&pool, folder, &file_name, keep_dated).await?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -226,6 +294,10 @@ mod tests {
             "invoice-backup-2026-12-1x.db",
             "../invoice-backup-2026-12-13.db",
             "invoice-backup-2026-12-13.db.exe",
+            "invoice-backup-2026-13-01.db",
+            "invoice-backup-2026-00-10.db",
+            "invoice-backup-2026-12-32.db",
+            "invoice-backup-2026-12-00.db",
             "invoice-before-restore.db",
         ] {
             assert!(!is_dated_backup(name), "{name}");
@@ -355,6 +427,61 @@ mod tests {
     }
 
     #[sqlx::test]
+    async fn a_backup_dated_before_the_others_is_not_pruned_as_it_is_made(pool: SqlitePool) {
+        let folder = Folder::new("clock");
+        with_note(&pool, "today").await;
+        // The clock was ahead when these were made, and has since been corrected.
+        for day in 20..=23 {
+            fs::write(
+                folder.0.join(format!("invoice-backup-2026-12-{day}.db")),
+                b"later",
+            )
+            .expect("later backup");
+        }
+
+        let path = copy_database(&pool, &folder.0, TODAY, Some(3))
+            .await
+            .expect("copy");
+
+        assert_eq!(
+            names(&folder.0),
+            [
+                TODAY,
+                "invoice-backup-2026-12-22.db",
+                "invoice-backup-2026-12-23.db",
+            ]
+        );
+        assert_eq!(note_in(&path).await, "today");
+    }
+
+    #[sqlx::test]
+    async fn pruning_counts_and_removes_only_real_backup_files(pool: SqlitePool) {
+        let folder = Folder::new("prune-files");
+        with_note(&pool, "x").await;
+        fs::create_dir(folder.0.join("invoice-backup-2026-12-01.db")).expect("a folder");
+        fs::write(folder.0.join("invoice-backup-2026-13-45.db"), b"not a date").expect("file");
+        fs::write(folder.0.join("invoice-backup-2026-12-02.db"), b"old").expect("old backup");
+
+        copy_database(&pool, &folder.0, TODAY, Some(2))
+            .await
+            .expect("copy");
+
+        assert_eq!(
+            names(&folder.0),
+            [
+                "invoice-backup-2026-12-01.db",
+                "invoice-backup-2026-12-02.db",
+                TODAY,
+                "invoice-backup-2026-13-45.db",
+            ]
+        );
+        assert_eq!(
+            dated_backups(&folder.0).expect("list"),
+            ["invoice-backup-2026-12-02.db", TODAY]
+        );
+    }
+
+    #[sqlx::test]
     async fn writes_a_safety_copy_beside_the_dated_backups(pool: SqlitePool) {
         let folder = Folder::new("safety");
         with_note(&pool, "before restore").await;
@@ -366,5 +493,54 @@ mod tests {
 
         assert_eq!(names(&folder.0), [name]);
         assert_eq!(note_in(&path).await, "before restore");
+    }
+
+    #[sqlx::test]
+    async fn a_safety_copy_never_replaces_an_earlier_one(pool: SqlitePool) {
+        let folder = Folder::new("safety-twice");
+        let name = "invoice-before-restore-2026-12-13-141502.db";
+        with_note(&pool, "first restore").await;
+        let first = copy_database(&pool, &folder.0, name, None)
+            .await
+            .expect("first copy");
+        with_note(&pool, "second restore").await;
+
+        // The same second again, as when the clock goes back an hour.
+        let second = copy_database(&pool, &folder.0, name, None)
+            .await
+            .expect("second copy");
+        let third = copy_database(&pool, &folder.0, name, None)
+            .await
+            .expect("third copy");
+
+        assert_eq!(
+            names(&folder.0),
+            [
+                "invoice-before-restore-2026-12-13-141502-2.db",
+                "invoice-before-restore-2026-12-13-141502-3.db",
+                name,
+            ]
+        );
+        assert_eq!(note_in(&first).await, "first restore");
+        assert_eq!(note_in(&second).await, "second restore");
+        assert_eq!(note_in(&third).await, "second restore");
+    }
+
+    #[sqlx::test]
+    async fn a_safety_copy_that_fails_leaves_no_empty_file_behind(pool: SqlitePool) {
+        let folder = Folder::new("safety-fails");
+        with_note(&pool, "x").await;
+        pool.close().await;
+
+        copy_database(
+            &pool,
+            &folder.0,
+            "invoice-before-restore-2026-12-13-141502.db",
+            None,
+        )
+        .await
+        .expect_err("copy must fail");
+
+        assert!(names(&folder.0).is_empty());
     }
 }

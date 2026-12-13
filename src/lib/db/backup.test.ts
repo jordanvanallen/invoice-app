@@ -65,14 +65,17 @@ describe('closing a database', () => {
   test('a failed safety copy stops the restore unless the person chooses to continue', () => {
     const restore = source('../stores/restore.ts');
     expect(restore).toContain('throw new SafetyCopyError(errorMessage(error));');
-    expect(restore.indexOf('throw new SafetyCopyError')).toBeLessThan(restore.indexOf('stagePendingRestore(files, backup.bytes)'));
-    expect(source('../components/RestoreBackup.svelte')).toContain("step = e instanceof SafetyCopyError ? 'no-copy' : 'error';");
+    expect(restore.indexOf('throw new SafetyCopyError')).toBeLessThan(restore.indexOf('await stagePendingRestore('));
+    expect(restore.indexOf('await stagePendingRestore(')).toBeGreaterThan(0);
+    expect(source('../components/RestoreBackup.svelte')).toContain("step = e instanceof SafetyCopyError ? 'no-copy' :");
   });
 
-  test('what is restored is the backup that was checked, and a restart that fails disarms it', () => {
+  test('what is restored is the backup that was checked, and a restart that fails withdraws it or says so', () => {
     const restore = source('../stores/restore.ts');
     expect(restore).toContain('return { check, backup: check.ok ? { bytes } : null };');
-    expect(restore).toContain('await cancelPendingRestore(files).catch(() => {});');
+    expect(restore).toContain("await invoke('cancel_staged_restore');");
+    expect(restore).toContain('throw new RestoreWaitingError(errorMessage(error));');
+    expect(source('../components/RestoreBackup.svelte')).toContain("e instanceof RestoreWaitingError ? 'waiting'");
     expect(source('../components/RestoreBackup.svelte')).toContain('await commitRestore(checked, { withoutSafetyCopy });');
   });
 
@@ -81,5 +84,20 @@ describe('closing a database', () => {
     expect(backup).toContain('await copyLiveDatabase(await backupFolder(), datedBackupName(new Date()), KEEP_BACKUPS);');
     expect(backup).not.toContain('plugin-fs');
     expect(source('./index.ts')).toContain("invoke<string>('copy_sqlite_database', { db: LIVE_DB, dir, fileName, keepDated })");
+  });
+
+  test('the swap at startup is native, and its commands are the ones registered', () => {
+    const index = source('./index.ts');
+    const native = readFileSync(new URL('../../../src-tauri/src/lib.rs', import.meta.url), 'utf8');
+    for (const command of ['begin_restore_at_startup', 'confirm_restore', 'reject_restore']) {
+      expect(index).toContain(`'${command}'`);
+      expect(native).toContain(`restore::${command}`);
+    }
+    expect(native).toContain('restore::cancel_staged_restore');
+    // The names staging writes are the names the native side reads.
+    const restoreRs = readFileSync(new URL('../../../src-tauri/src/restore.rs', import.meta.url), 'utf8');
+    for (const name of ['restore-pending.db', 'restore-staging.db', 'restore-candidate.db', 'sqlite:invoice.db']) {
+      expect(restoreRs).toContain(`"${name}"`);
+    }
   });
 });

@@ -1,0 +1,91 @@
+/**
+ * Opening the database at startup when a restore may be waiting. The file
+ * swap is done natively before anything is opened (src-tauri/src/restore.rs);
+ * this decides what follows from its outcome.
+ *
+ * The previous database is kept until the restored one has opened, upgraded
+ * and passed its check. If it does not, the previous database is put back and
+ * opened instead.
+ *
+ * Whenever the files are left in a state this launch could not settle, this
+ * throws WITHOUT leaving a database open: opening one would create a new,
+ * empty database where the real one belongs, or let work be entered into
+ * books that the next launch may still replace.
+ */
+
+/** What the native side found and did at startup. */
+export interface StartupRestore {
+  outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned';
+  /** Why the restore was abandoned. */
+  reason: string | null;
+}
+
+export interface StartupRestoreSteps<Database extends { close(): Promise<void> }> {
+  /** Apply a staged restore or pick up an unfinished one. Before any open. */
+  begin(): Promise<StartupRestore>;
+  /** Open the live database, upgrade it and check it. Throws, leaving it closed, if it cannot be used. */
+  open(): Promise<Database>;
+  /** Make the restore permanent. */
+  confirm(): Promise<void>;
+  /** Put the previous data back. Resolves to whether there was any. */
+  reject(): Promise<boolean>;
+  /** Tell the person, once the app is open, that a restore did not happen. */
+  notify(message: string): void;
+}
+
+const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+export async function openAfterStartupRestore<Database extends { close(): Promise<void> }>(
+  steps: StartupRestoreSteps<Database>,
+): Promise<Database> {
+  let restore: StartupRestore;
+  try {
+    restore = await steps.begin();
+  } catch (error) {
+    throw new Error(
+      `The restore could not be finished (${reasonOf(error)}). Your data has not been lost. `
+      + 'Close the app and open it again.',
+    );
+  }
+  if (restore.outcome === 'rolledBack') {
+    steps.notify('The backup could not be used, so nothing was restored. Your data is as it was.');
+  } else if (restore.outcome === 'abandoned') {
+    steps.notify(
+      `Nothing was restored, because your current data could not be set aside first (${restore.reason ?? 'unknown'}). `
+      + 'Your data is as it was.',
+    );
+  }
+  if (restore.outcome !== 'applied') return steps.open();
+
+  let db: Database;
+  try {
+    db = await steps.open();
+  } catch (error) {
+    let hadPrevious: boolean;
+    try {
+      hadPrevious = await steps.reject();
+    } catch (rollbackError) {
+      throw new Error(
+        `The backup could not be opened (${reasonOf(error)}), and your previous data could not be put back yet `
+        + `(${reasonOf(rollbackError)}). It has not been lost. Close the app and open it again.`,
+      );
+    }
+    steps.notify(
+      `The backup could not be used (${reasonOf(error)}), so nothing was restored. `
+      + (hadPrevious ? 'Your data is as it was.' : 'The app is as it was before.'),
+    );
+    return steps.open();
+  }
+  try {
+    await steps.confirm();
+  } catch (error) {
+    // Until the restore is recorded as complete, a later launch may still undo
+    // it, so nothing may be entered into these books yet.
+    await db.close().catch(() => {});
+    throw new Error(
+      `Your backup was restored, but the app could not finish recording that (${reasonOf(error)}). `
+      + 'Close the app and open it again.',
+    );
+  }
+  return db;
+}

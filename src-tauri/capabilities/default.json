@@ -49,10 +49,6 @@
       "allow": [{ "path": "$APPCONFIG/*" }]
     },
     {
-      "identifier": "fs:allow-exists",
-      "allow": [{ "path": "$APPCONFIG/*" }]
-    },
-    {
       "identifier": "fs:allow-mkdir",
       "allow": [{ "path": "$HOME/**" }, { "path": "$DOWNLOAD/**" }]
     },

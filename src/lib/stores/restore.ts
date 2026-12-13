@@ -1,7 +1,8 @@
 import { createTauriDb } from '../db/tauri-adapter';
 import { copyLiveDatabase } from '../db';
 import { validateBackup, type BackupCheck } from '../db/restore';
-import { CANDIDATE_FILE, appDataSwapFiles, cancelPendingRestore, stagePendingRestore } from '../db/restore-swap';
+import { invoke } from '@tauri-apps/api/core';
+import { CANDIDATE_FILE, appDataStagingFiles, stagePendingRestore } from '../db/restore-swap';
 import { safetyCopyName } from '../db/backup';
 import { errorMessage } from '../ui/errorMessage';
 import { getBackupFolder } from './prefs';
@@ -36,6 +37,17 @@ export class SafetyCopyError extends Error {
 }
 
 /**
+ * The app could not restart itself, and the staged restore could not be
+ * withdrawn either: it will be applied the next time the app starts.
+ */
+export class RestoreWaitingError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = 'RestoreWaitingError';
+  }
+}
+
+/**
  * One check or restore at a time, across visits to the Backups page. The page
  * can be left and reopened while a restore is still saving its safety copy;
  * a second one starting then would share the same working files.
@@ -58,7 +70,7 @@ async function removeCandidate(): Promise<void> {
   const { appConfigDir, join } = await import('@tauri-apps/api/path');
   const { remove } = await import('@tauri-apps/plugin-fs');
   const candidate = await join(await appConfigDir(), CANDIDATE_FILE);
-  for (const suffix of ['', '-wal', '-shm']) await remove(candidate + suffix).catch(() => {});
+  for (const suffix of ['', '-wal', '-shm', '-journal']) await remove(candidate + suffix).catch(() => {});
 }
 
 /**
@@ -111,15 +123,18 @@ export function commitRestore(backup: CheckedBackup, options: { withoutSafetyCop
       }
     }
 
-    const files = await appDataSwapFiles();
-    await stagePendingRestore(files, backup.bytes);
+    await stagePendingRestore(await appDataStagingFiles(), backup.bytes);
     try {
       const { relaunch } = await import('@tauri-apps/plugin-process');
       await relaunch();
     } catch (error) {
       // Not restarting must not leave the restore waiting for some later launch,
       // when it would replace whatever has been entered in the meantime.
-      await cancelPendingRestore(files).catch(() => {});
+      try {
+        await invoke('cancel_staged_restore');
+      } catch {
+        throw new RestoreWaitingError(errorMessage(error));
+      }
       throw new Error(`The app could not restart to finish the restore, so nothing was changed: ${errorMessage(error)}`);
     }
   });
