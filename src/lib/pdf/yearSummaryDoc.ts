@@ -8,8 +8,14 @@ export interface SummaryInput {
   rangeLabel: string;
   preparedOn: string;
   businessName: string;
+  /** Counts and totals of every invoice in the range, earlier invoices included. */
   rollup: YearRollup;
   breakdown: ClientBreakdownRow[];
+  /**
+   * The part of `rollup` that comes from earlier invoices (entered as totals,
+   * with no rows or client). Omitted or zero when there are none.
+   */
+  earlier?: { count: number; subtotalCents: number };
 }
 
 /** Tax-time summary for the accountant — pure (testable without pdfmake). */
@@ -39,6 +45,15 @@ export function buildSummaryDoc(p: SummaryInput): Record<string, unknown> {
     ]);
   }
 
+  const earlier = p.earlier && p.earlier.count > 0 ? p.earlier : null;
+  if (earlier) {
+    clientBody.push([
+      { text: 'Earlier invoices (no client detail)' },
+      { text: '—', alignment: 'right' },
+      { text: formatDollars(earlier.subtotalCents), alignment: 'right' },
+    ]);
+  }
+
   return {
     pageSize: 'LETTER',
     pageMargins: [40, 40, 40, 50],
@@ -48,6 +63,15 @@ export function buildSummaryDoc(p: SummaryInput): Record<string, unknown> {
       { text: `${p.businessName} · prepared ${p.preparedOn}`, color: MUTED, margin: [0, 2, 0, 0] },
       { text: p.rangeLabel, color: MUTED, fontSize: 9, margin: [0, 2, 0, 12] },
       { table: { widths: ['*', 'auto'], body: summaryRows }, layout: 'lightHorizontalLines' },
+      ...(earlier
+        ? [{
+            text: `Includes ${earlier.count} earlier ${earlier.count === 1 ? 'invoice' : 'invoices'} `
+              + `entered as totals (${formatDollars(earlier.subtotalCents)} before tax), made outside this app.`,
+            color: MUTED,
+            fontSize: 9,
+            margin: [0, 6, 0, 0],
+          }]
+        : []),
       { text: 'By client', style: 'sectionHead', margin: [0, 16, 0, 4] },
       { table: { headerRows: 1, widths: ['*', 'auto', 'auto'], body: clientBody }, layout: 'lightHorizontalLines' },
     ],

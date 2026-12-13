@@ -41,6 +41,8 @@ interface ResolveInvoiceSequenceArgs {
   invoiceYear: number;
   takenSequences: number[];
   takenSequencesYear: number | null;
+  /** Highest earlier-invoice number for the year (0 when none); loaded with `takenSequences`. */
+  earlierThrough?: number;
 }
 
 interface ParsedInvoiceSequenceText {
@@ -67,6 +69,7 @@ export function resolveInvoiceSequenceState({
   invoiceYear,
   takenSequences,
   takenSequencesYear,
+  earlierThrough = 0,
 }: ResolveInvoiceSequenceArgs): InvoiceSequenceState {
   const parsed = parseInvoiceSequenceText(invoiceSeqText, invoiceYear);
   const parsedSeq = parsed.seq;
@@ -101,7 +104,7 @@ export function resolveInvoiceSequenceState({
     };
   }
 
-  const result = checkOverride(parsedSeq, takenSequences);
+  const result = checkOverride(parsedSeq, takenSequences, earlierThrough);
   if (!result.ok) {
     return {
       parsedSeq,

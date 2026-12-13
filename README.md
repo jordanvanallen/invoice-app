@@ -20,6 +20,10 @@ A small, offline desktop app for creating vehicle-inspection invoices, expense r
 - Creates separately numbered expense reports with **Vehicle expenses** and **General/Admin expenses** sections (rows can move between them), per-section subtotals, reporting-period validation, immutable PDFs, and a separate history. Reports finalized before sections existed keep their original single list on reprint.
 - Creates standalone, separately numbered **car mileage reports**: a vehicle plus dated trips (from, to, purpose, start/end odometer in whole kilometres) with calculated distances and totals, draft autosave/resume, preview, lock, PDFs filed under `YYYY-mileage/`, and a history with view, reprint, cancel, and restore. Distances only — no reimbursement, per-km, tax, or legal rates.
 - History with per‑year and custom date‑range tax summaries.
+- **Earlier invoices**: invoices made before adopting the app are entered as totals (number, optional date, amount before tax; HST and total calculated) so yearly figures are complete. They may only use numbers below the first in‑app invoice of that year.
+- **Expense types** (Fuel, Tires, Office supplies, …): an editable list per section, picked on each expense row, so summaries total each type separately. Expenses on already‑locked reports can be given a type without changing the locked report.
+- Expense breakdown by section, type, or every expense, with a matching summary PDF and printout.
+- **Year‑End Report** for the accountant: income, expenses by section and type, every invoice, income by client, every expense, and kilometres logged, as a PDF or printout.
 - Cancel (void) / restore invoices without losing history.
 - Auto-backup of the database on finalization; configurable save folder (point it at Dropbox/OneDrive for off-machine copies).
 - Dark/light themes, three text sizes, and in‑app auto‑updates from GitHub Releases.

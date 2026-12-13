@@ -17,6 +17,9 @@ export const MILEAGE_TABLES = [
   'mileage_year_counters', 'mileage_reports', 'mileage_trips',
 ] as const;
 
+/** Tables version 8 added: invoices that predate the app, and the expense type list. */
+export const VERSION_8_TABLES = ['earlier_invoices', 'expense_types'] as const;
+
 const MALFORMED_REASON = "This doesn't look like an Invoice Maker backup — it's missing expected data.";
 
 export interface BackupSummary {
@@ -222,6 +225,80 @@ async function hasVersion7Schema(db: Db, tables: Set<string>): Promise<boolean> 
   return true;
 }
 
+/** Column shapes version 8 introduced, compared the same way as `V7_COLUMNS`. */
+const V8_COLUMNS: Record<string, ColumnShape[]> = {
+  expense_items: [columnShape('type_id', 'INTEGER', 0, null)],
+  earlier_invoices: [
+    columnShape('id', 'INTEGER', 0, null, 1),
+    columnShape('year', 'INTEGER', 1, null),
+    columnShape('seq', 'INTEGER', 1, null),
+    columnShape('issue_date', 'TEXT', 1, "''"),
+    columnShape('subtotal_cents', 'INTEGER', 1, null),
+    columnShape('tax_rate_bp', 'INTEGER', 1, null),
+    columnShape('tax_cents', 'INTEGER', 1, null),
+    columnShape('total_cents', 'INTEGER', 1, null),
+  ],
+  expense_types: [
+    columnShape('id', 'INTEGER', 0, null, 1),
+    columnShape('category', 'TEXT', 1, null),
+    columnShape('name', 'TEXT', 1, null),
+    columnShape('name_key', 'TEXT', 1, null),
+    columnShape('active', 'INTEGER', 1, '1'),
+  ],
+};
+
+/** Rows the version 8 CHECK constraints would reject (see `V7_INVALID_ROW_COUNTS`). */
+const V8_INVALID_ROW_COUNTS = [
+  `SELECT COUNT(*) AS c FROM earlier_invoices
+    WHERE typeof(year) <> 'integer'
+       OR typeof(seq) <> 'integer' OR seq <= 0
+       OR typeof(subtotal_cents) <> 'integer' OR subtotal_cents < 0
+       OR typeof(tax_rate_bp) <> 'integer' OR tax_rate_bp < 0
+       OR typeof(tax_cents) <> 'integer' OR tax_cents < 0
+       OR typeof(total_cents) <> 'integer' OR total_cents <> subtotal_cents + tax_cents`,
+  `SELECT COUNT(*) AS c FROM expense_types
+    WHERE category IS NULL OR category NOT IN ('vehicle','general')`,
+];
+
+/**
+ * Version 8 objects the app relies on: the earlier invoice table with one number
+ * per year, the expense type list with one name per section, the item type link,
+ * and rows the CHECKs would accept.
+ */
+async function hasVersion8Schema(db: Db, tables: Set<string>): Promise<boolean> {
+  if (VERSION_8_TABLES.some((table) => !tables.has(table))) return false;
+  for (const [table, expected] of Object.entries(V8_COLUMNS)) {
+    if (!(await hasColumns(db, table, expected))) return false;
+  }
+
+  const earlierIndexes = await indexShapes(db, 'earlier_invoices');
+  const typeIndexes = await indexShapes(db, 'expense_types');
+  const hasUniqueYearSeq = earlierIndexes.some((index) => isFullIndexOn(index, 1, ['year', 'seq']));
+  const hasUniqueTypeName = typeIndexes.some(
+    (index) => index.name === 'idx_expense_types_category_name_key'
+      && isFullIndexOn(index, 1, ['category', 'name_key']),
+  );
+  if (!hasUniqueYearSeq || !hasUniqueTypeName) return false;
+
+  const foreignKeys = await db.select<{
+    id: number; seq: number; table: string; from: string; to: string;
+  }>('PRAGMA foreign_key_list(expense_items)');
+  const hasTypeKey = foreignKeys.some(
+    (foreignKey) => foreignKey.seq === 0
+      && foreignKey.table === 'expense_types'
+      && foreignKey.from === 'type_id'
+      && foreignKey.to === 'id'
+      && foreignKeys.filter((candidate) => candidate.id === foreignKey.id).length === 1,
+  );
+  if (!hasTypeKey) return false;
+
+  for (const sql of V8_INVALID_ROW_COUNTS) {
+    const rows = await db.select<{ c: number }>(sql);
+    if ((rows[0]?.c ?? 0) !== 0) return false;
+  }
+  return true;
+}
+
 /**
  * Validate that `db` (a candidate backup opened in its own connection) is an
  * intact, app-appropriate Invoice Maker database. Read-only — never mutates.
@@ -337,6 +414,10 @@ export async function validateBackup(db: Db): Promise<BackupCheck> {
   }
   const hasMileageSchema = schemaVersion >= 7;
   if (hasMileageSchema && !(await hasVersion7Schema(db, names))) {
+    return { ok: false, reason: MALFORMED_REASON };
+  }
+
+  if (schemaVersion >= 8 && !(await hasVersion8Schema(db, names))) {
     return { ok: false, reason: MALFORMED_REASON };
   }
 

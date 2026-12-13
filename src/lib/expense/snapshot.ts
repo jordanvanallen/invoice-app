@@ -19,7 +19,10 @@ export function buildExpenseSnapshot(
   settings: Settings,
   seq: number,
 ): SectionedExpenseSnapshot {
-  const items = orderExpenseItems(draft.items);
+  // Only the printed fields are frozen: a row's type is a summary grouping, not part of the report.
+  const items = orderExpenseItems(draft.items).map(({ position, category, date, description, amountCents }) => (
+    { position, category, date, description, amountCents }
+  ));
   const { vehicleSubtotalCents, generalSubtotalCents, totalCents } = expenseSubtotals(items);
   return {
     snapshotVersion: 2,

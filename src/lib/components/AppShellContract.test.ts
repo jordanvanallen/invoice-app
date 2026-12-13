@@ -28,10 +28,14 @@ describe('grouped sidebar navigation', () => {
         { href: '/mileage-reports', label: 'New Mileage Report' },
         { href: '/mileage-history', label: 'History' },
       ] },
+      { id: 'reports', label: 'Reports', items: [
+        { href: '/year-end', label: 'Year-End Report' },
+      ] },
       { id: 'lists', label: 'Lists', items: [
         { href: '/clients', label: 'Clients' },
         { href: '/locations', label: 'Locations' },
         { href: '/approvers', label: 'Approvers' },
+        { href: '/expense-types', label: 'Expense Types' },
       ] },
       { id: 'settings', label: 'Settings', items: [
         { href: '/settings', label: 'General' },
@@ -63,6 +67,18 @@ describe('grouped sidebar navigation', () => {
     expect(activeHrefs('/mileage-report/42')).toEqual(['/mileage-history']);
     expect(activeHrefs('/expense/42')).toEqual(['/expense-history']);
     expect(activeHrefs('/expenses')).toEqual(['/expenses']);
+  });
+
+  test('activates only their own entry for the year-end report and the expense type pages', () => {
+    const isActive = extractIsActive();
+    const activeHrefs = (path: string) => navGroups
+      .flatMap((group) => group.items)
+      .filter((item) => isActive(item.href, path))
+      .map((item) => item.href);
+
+    expect(activeHrefs('/year-end')).toEqual(['/year-end']);
+    expect(activeHrefs('/expense-types')).toEqual(['/expense-types']);
+    expect(activeHrefs('/expense-types/assign')).toEqual(['/expense-types']);
   });
 
   test('renders non-collapsible headings that label each route list and marks the active page', () => {

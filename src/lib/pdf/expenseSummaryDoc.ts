@@ -1,63 +1,30 @@
+import { buildExpenseBreakdown, type ExpenseBreakdownLevel } from '../expense/breakdown';
 import type { ExpenseSummaryData } from '../expense/types';
-import { formatDollars } from '../money';
-import { formatIsoDate } from '../validation';
-
-const TEAL = '#0E7C7B';
-const MUTED = '#5A6663';
+import { buildExpenseSummaryReport } from '../report/expenseSummaryReport';
+import type { ReportDoc } from '../report/reportDoc';
+import { buildReportPdf } from './reportPdf';
 
 export interface ExpenseSummaryInput extends ExpenseSummaryData {
   rangeLabel: string;
   preparedOn: string;
   businessName: string;
+  /** How much detail to print; defaults to every expense. */
+  level?: ExpenseBreakdownLevel;
+}
+
+/** The expense summary report for one frozen range result: what is previewed, saved, and printed. */
+export function expenseSummaryReport(input: ExpenseSummaryInput): ReportDoc {
+  return buildExpenseSummaryReport({
+    rangeLabel: input.rangeLabel,
+    preparedOn: input.preparedOn,
+    businessName: input.businessName,
+    reportCount: input.reports.length,
+    breakdown: buildExpenseBreakdown(input.items),
+    level: input.level ?? 'items',
+  });
 }
 
 /** A pure expense-history summary definition built from one frozen range result. */
 export function buildExpenseSummaryDoc(input: ExpenseSummaryInput): Record<string, unknown> {
-  const totalCents = input.reports.reduce((sum, report) => sum + report.totalCents, 0);
-  const summaryRows: unknown[][] = [
-    [{ text: 'Reports' }, { text: String(input.reports.length), alignment: 'right' }],
-    [
-      { text: 'Total expenses', bold: true },
-      { text: formatDollars(totalCents), alignment: 'right', bold: true, noWrap: true },
-    ],
-  ];
-  const itemRows: unknown[][] = [[
-    { text: 'Expense date', style: 'th' },
-    { text: 'Description', style: 'th' },
-    { text: 'Report #', style: 'th' },
-    { text: 'Amount', style: 'th', alignment: 'right' },
-  ]];
-  for (const item of input.items) {
-    itemRows.push([
-      { text: formatIsoDate(item.itemDate), noWrap: true },
-      { text: item.description },
-      { text: item.reportNumber, noWrap: true },
-      { text: formatDollars(item.amountCents), alignment: 'right', noWrap: true },
-    ]);
-  }
-
-  return {
-    pageSize: 'LETTER',
-    pageMargins: [40, 40, 40, 50],
-    defaultStyle: { fontSize: 10, color: '#1C2826' },
-    content: [
-      { text: 'Expense Summary', fontSize: 22, bold: true, color: TEAL },
-      {
-        text: `${input.businessName} · prepared ${input.preparedOn}`,
-        color: MUTED,
-        margin: [0, 2, 0, 0],
-      },
-      { text: input.rangeLabel, color: MUTED, fontSize: 9, margin: [0, 2, 0, 12] },
-      { table: { widths: ['*', 'auto'], body: summaryRows }, layout: 'lightHorizontalLines' },
-      { text: 'Expense detail', style: 'sectionHead', margin: [0, 16, 0, 4] },
-      {
-        table: { headerRows: 1, widths: [78, '*', 64, 72], body: itemRows },
-        layout: 'lightHorizontalLines',
-      },
-    ],
-    styles: {
-      th: { bold: true, color: TEAL, fontSize: 8 },
-      sectionHead: { bold: true, color: TEAL, fontSize: 12 },
-    },
-  };
+  return buildReportPdf(expenseSummaryReport(input));
 }

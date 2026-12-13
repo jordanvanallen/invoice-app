@@ -256,13 +256,25 @@ describe('pendingMigrationObjects', () => {
     expect(pending.names.length + pending.columns.length).toBe(ddl.length);
   });
 
-  test('lists exactly the version-7 objects for a version-6 backup and nothing at the latest version', () => {
+  test('lists exactly the version-7 and version-8 objects for a version-6 backup and nothing at the latest version', () => {
     expect(pendingMigrationObjects(6)).toEqual({
       names: [
         'mileage_year_counters', 'mileage_reports', 'mileage_trips',
         'idx_mileage_reports_year_status', 'idx_mileage_trips_report',
+        'earlier_invoices', 'expense_types',
+        'idx_expense_types_category_name_key', 'idx_expense_items_type',
       ],
-      columns: [{ table: 'expense_items', column: 'category' }],
+      columns: [
+        { table: 'expense_items', column: 'category' },
+        { table: 'expense_items', column: 'type_id' },
+      ],
+    });
+    expect(pendingMigrationObjects(7)).toEqual({
+      names: [
+        'earlier_invoices', 'expense_types',
+        'idx_expense_types_category_name_key', 'idx_expense_items_type',
+      ],
+      columns: [{ table: 'expense_items', column: 'type_id' }],
     });
     expect(pendingMigrationObjects(LATEST_SCHEMA_VERSION)).toEqual({ names: [], columns: [] });
   });
@@ -413,6 +425,59 @@ describe('validateBackup — version 7 upgrade safety', () => {
     await db.execute('INSERT INTO mileage_trips (mileage_report_id) VALUES (999)');
     await db.execute('PRAGMA foreign_keys = ON');
 
+    await expectMalformed(db);
+  });
+});
+
+describe('validateBackup — version 8 upgrade safety', () => {
+  test('accepts a populated version-8 backup with earlier invoices and typed expenses', async () => {
+    const db = await goodDb();
+    await db.execute(
+      `INSERT INTO earlier_invoices (year, seq, issue_date, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+       VALUES (2026, 1, '2026-01-23', 133000, 1300, 17290, 150290),
+              (2026, 2, '', 0, 0, 0, 0)`,
+    );
+    await db.execute("INSERT INTO expense_reports (id, year, status) VALUES (1, 2026, 'draft')");
+    await db.execute(
+      `INSERT INTO expense_items (expense_report_id, category, description, amount_cents, type_id)
+       VALUES (1, 'vehicle', 'Winter tires', 116400,
+               (SELECT id FROM expense_types WHERE category = 'vehicle' AND name_key = 'tires'))`,
+    );
+    expect((await validateBackup(db)).ok).toBe(true);
+  });
+
+  test.each([
+    ['an earlier invoice table', 'CREATE TABLE earlier_invoices (id INTEGER PRIMARY KEY)'],
+    ['an expense type table', 'CREATE TABLE expense_types (id INTEGER PRIMARY KEY)'],
+    ['the expense item type column', 'ALTER TABLE expense_items ADD COLUMN type_id INTEGER'],
+    ['the expense item type index', 'CREATE INDEX idx_expense_items_type ON expense_items(position)'],
+  ])('rejects a version-7 backup that already contains %s, which would fail to upgrade', async (_label, sql) => {
+    const db = await migratedThrough(7);
+    expect((await validateBackup(db)).ok).toBe(true);
+    await db.execute(sql);
+    await expectMalformed(db);
+  });
+
+  test('rejects a version-7 file stamped as version 8 without any version-8 objects', async () => {
+    const db = await migratedThrough(7);
+    await db.execute('PRAGMA user_version = 8');
+    await expectMalformed(db);
+  });
+
+  test.each([
+    ['no earlier invoice table', 'DROP TABLE earlier_invoices'],
+    ['no unique expense type name index', 'DROP INDEX idx_expense_types_category_name_key'],
+    ['an expense type in an unknown section', `PRAGMA ignore_check_constraints = ON;
+      INSERT INTO expense_types (category, name, name_key) VALUES ('office', 'Paper', 'paper')`],
+    ['an earlier invoice whose total is not its subtotal plus tax', `PRAGMA ignore_check_constraints = ON;
+      INSERT INTO earlier_invoices (year, seq, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+      VALUES (2026, 1, 500, 1300, 65, 500)`],
+    ['an expense row whose type is missing', `PRAGMA foreign_keys = OFF;
+      INSERT INTO expense_reports (id, year, status) VALUES (1, 2026, 'draft');
+      INSERT INTO expense_items (expense_report_id, description, type_id) VALUES (1, 'Orphan', 999)`],
+  ])('rejects a version-8 backup with %s', async (_label, sql) => {
+    const db = await goodDb();
+    for (const statement of sql.split(';')) await db.execute(statement);
     await expectMalformed(db);
   });
 });

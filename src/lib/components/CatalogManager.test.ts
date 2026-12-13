@@ -227,3 +227,40 @@ describe('CatalogManager actions', () => {
     });
   });
 });
+
+describe('CatalogManager actions for expense types', () => {
+  const tires: CatalogEntry = { id: 3, name: 'Tires', active: true };
+
+  test('an existing type name is reported as already listed', async () => {
+    await expect(runCatalogAdd({
+      table: 'expense_types',
+      noun: 'expense type',
+      entries: [tires],
+      name: 'TIRES',
+      add: async () => undefined,
+      refresh: async () => [tires],
+    })).resolves.toEqual({ entries: [tires], note: '"Tires" is already in your list.', added: true });
+  });
+
+  test('a type used on a locked report is deactivated, and the message says where it is used', async () => {
+    const deactivated = { ...tires, active: false };
+    let active = true;
+
+    const result = await runCatalogDelete({
+      table: 'expense_types',
+      noun: 'expense type',
+      usedOn: 'saved expense reports',
+      entries: [tires],
+      entry: tires,
+      remove: async () => false,
+      setActive: async (_id, next) => { active = next; },
+      refresh: async () => [deactivated],
+    });
+
+    expect(active).toBe(false);
+    expect(result).toEqual({
+      entries: [deactivated],
+      note: 'This expense type is used on saved expense reports, so "Tires" can\'t be deleted — it was deactivated and is now hidden from new rows.',
+    });
+  });
+});

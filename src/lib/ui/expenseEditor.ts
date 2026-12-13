@@ -13,6 +13,7 @@ import type {
   ExpenseCategory,
   ExpenseDraft,
   ExpenseItem,
+  ExpenseType,
   SectionedExpenseSnapshot,
 } from '../expense/types';
 
@@ -23,6 +24,10 @@ export interface ExpenseEditorRow {
   description: string;
   /** Raw typed text so the field never reformats mid-keystroke; cents are derived. */
   amountText: string;
+  /** The chosen expense type from this row's section, or null for none. */
+  typeId: number | null;
+  /** What the type field shows; it only counts as a type while `typeId` is set. */
+  typeText: string;
 }
 
 /** Editor rows by section. Membership is structural, so a row cannot disagree with its section. */
@@ -34,7 +39,7 @@ export interface RemovedExpenseRow {
   index: number;
 }
 
-export type ExpenseRowField = 'date' | 'description' | 'amount' | 'move';
+export type ExpenseRowField = 'date' | 'type' | 'description' | 'amount' | 'move';
 
 export interface ExpenseBlockerTarget {
   id: string;
@@ -66,16 +71,41 @@ export function expenseAmountCents(text: string): number {
   try { return parseDollars(text); } catch { return 0; }
 }
 
+function editorRowType(
+  item: ExpenseItem,
+  types: readonly ExpenseType[],
+): Pick<ExpenseEditorRow, 'typeId' | 'typeText'> {
+  const type = item.typeId === null || item.typeId === undefined
+    ? undefined
+    : types.find((entry) => entry.id === item.typeId && entry.category === item.category);
+  return type ? { typeId: type.id, typeText: type.name } : { typeId: null, typeText: '' };
+}
+
+/** Active types a row in `category` can pick, plus the row's own type if it was switched off since. */
+export function expenseTypeChoices(
+  types: readonly ExpenseType[],
+  category: ExpenseCategory,
+  selectedId: number | null = null,
+): ExpenseType[] {
+  return types.filter((type) => type.category === category && (type.active || type.id === selectedId));
+}
+
 export function emptyExpenseEditorSections(): ExpenseEditorSections {
   return { vehicle: [], general: [] };
 }
 
 export function newExpenseEditorRow(date: string): ExpenseEditorRow {
-  return { uid: nextExpenseRowUid(), date, description: '', amountText: '' };
+  return { uid: nextExpenseRowUid(), date, description: '', amountText: '', typeId: null, typeText: '' };
 }
 
-/** Split saved rows into their sections, keeping saved order within each section. */
-export function expenseEditorSections(items: readonly ExpenseItem[]): ExpenseEditorSections {
+/**
+ * Split saved rows into their sections, keeping saved order within each section.
+ * A row keeps its type only when `types` still lists it in the row's own section.
+ */
+export function expenseEditorSections(
+  items: readonly ExpenseItem[],
+  types: readonly ExpenseType[] = [],
+): ExpenseEditorSections {
   const sections = emptyExpenseEditorSections();
   for (const item of items) {
     if (!isExpenseCategory(item.category)) {
@@ -86,6 +116,7 @@ export function expenseEditorSections(items: readonly ExpenseItem[]): ExpenseEdi
       date: item.date,
       description: item.description,
       amountText: item.amountCents > 0 ? formatCents(item.amountCents) : '',
+      ...editorRowType(item, types),
     });
   }
   return sections;
@@ -101,6 +132,8 @@ export function expenseDraftItems(sections: ExpenseEditorSections): ExpenseItem[
       date: row.date,
       description: row.description,
       amountCents: expenseAmountCents(row.amountText),
+      // Present only when set, so an untyped row serializes as it did before types existed.
+      ...(row.typeId === null ? {} : { typeId: row.typeId }),
     }));
 }
 
@@ -130,7 +163,10 @@ export function appendExpenseEditorRow(
   return { ...sections, [category]: [...sections[category], row] };
 }
 
-/** Move a row, keeping its uid and contents, to the end of the other section. */
+/**
+ * Move a row, keeping its uid and contents, to the end of the other section.
+ * Its type is cleared: a type belongs to one section.
+ */
 export function moveExpenseEditorRow(
   sections: ExpenseEditorSections,
   uid: string,
@@ -138,7 +174,10 @@ export function moveExpenseEditorRow(
 ): ExpenseEditorSections {
   const found = locateRow(sections, uid);
   if (!found || found.category === target) return sections;
-  const row = sections[found.category][found.index];
+  const source = sections[found.category][found.index];
+  const row = source.typeId === null && source.typeText === ''
+    ? source
+    : { ...source, typeId: null, typeText: '' };
   return {
     ...sections,
     [found.category]: sections[found.category].filter((entry) => entry.uid !== uid),

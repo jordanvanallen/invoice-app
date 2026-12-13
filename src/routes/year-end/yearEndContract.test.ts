@@ -1,0 +1,112 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, test } from 'vitest';
+
+const readSource = (path: string) => readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
+
+describe('year-end report route', () => {
+  const page = readSource('src/routes/year-end/+page.svelte');
+
+  test('previews, prints, and saves one and the same report', () => {
+    expect(page).toContain('const report = $derived(input ? buildYearEndReport(input, options) : null);');
+    expect(page).toContain('<ReportPaper doc={report} bind:element={paper} />');
+    expect(page).toContain('printElement(paper)');
+    expect(page).toContain('saveYearEndPdf(report, input.year)');
+  });
+
+  test('reads a calendar year fresh and ignores a slower earlier request', () => {
+    expect(page).toContain('loadYearEndInput(db, target,');
+    expect(page).toContain('listYearEndYears(db, currentYear)');
+    expect(page).toContain('createLatestRequestGate');
+    expect(page).toContain('if (!requests.isCurrent(requestId)) return;');
+  });
+
+  test('offers both presets and every optional part', () => {
+    for (const text of [
+      'Summary only', 'Full detail', 'List every invoice', 'Income by client',
+      'List every expense', 'Kilometres driven', 'Download PDF', '>Print</button>',
+    ]) {
+      expect(page).toContain(text);
+    }
+  });
+
+  test('points at the fix when invoices are not recorded or expenses have no type', () => {
+    expect(page).toContain('goto(`/history?earlier=${input?.year}`)');
+    expect(page).toContain("goto('/expense-types/assign')");
+    expect(page).toContain('formatInvoiceNumberList(missing)');
+  });
+
+  test('removes the print copy when the page goes away', () => {
+    expect(page).toContain('clearPrintRoot()');
+  });
+});
+
+describe('printing a report', () => {
+  test('only the copy under <body> reaches paper, and it never shows on screen', () => {
+    const css = readSource('src/app.css');
+    const helper = readSource('src/lib/ui/printReport.ts');
+
+    expect(css).toContain('.print-root { display: none; }');
+    expect(css).toContain('body.has-print-root > :not(.print-root) { display: none !important; }');
+    expect(css).toContain('body.has-print-root > .print-root { display: block; }');
+    expect(helper).toContain("const ROOT_CLASS = 'print-root';");
+    expect(helper).toContain("const BODY_CLASS = 'has-print-root';");
+    expect(helper).toContain('element.cloneNode(true)');
+    expect(helper).toContain("win.addEventListener('afterprint', () => clearPrintRoot(doc), { once: true });");
+    // macOS routes window.print through a native call that needs this permission and can fail.
+    expect(helper).toContain('await (win.print() as unknown);');
+    expect(readSource('src-tauri/capabilities/default.json')).toContain('"core:webview:allow-print"');
+  });
+});
+
+describe('earlier invoices and expense types in the history routes', () => {
+  test('invoice history lists earlier invoices and counts them in year totals and the tax summary', () => {
+    const history = readSource('src/routes/history/+page.svelte');
+
+    expect(history).toContain('listEarlierInvoices(db)');
+    expect(history).toContain('rollup: sumInvoiceHistory([...rows.earlier, ...rows.invoices])');
+    expect(history).toContain('earlierInvoiceInRange(invoice, resolution.range)');
+    expect(history).toContain('earlierInvoiceInRange(invoice, range)');
+    expect(history).toContain('earlier: { count: earlierTotals.count, subtotalCents: earlierTotals.subtotalCents }');
+    expect(history).toContain('<EarlierInvoicesCard');
+    expect(history).toContain('Earlier · totals only');
+    expect(history).toContain("$page.url.searchParams.get('earlier')");
+  });
+
+  test('the earlier invoices card saves through the repository and guards unsaved amounts', () => {
+    const card = readSource('src/lib/components/EarlierInvoicesCard.svelte');
+
+    expect(card).toContain('saveEarlierInvoices(await getDb(), year, checked.entries, taxRateBp, { retaxAll: retax })');
+    expect(card).toContain('earlierGridEntries(year, rows, firstSeq)');
+    expect(card).toContain('taxRateBp = settings.registered ? settings.taxRateBp : 0;');
+    expect(card).toContain('beforeNavigate((navigation) => {');
+    expect(card).toContain('navigation.cancel();');
+    expect(card).toContain('disabled={!dirty || saving}');
+  });
+
+  test('expense history breaks the selected range down and exports the level shown', () => {
+    const page = readSource('src/routes/expense-history/+page.svelte');
+
+    expect(page).toContain("buildExpenseBreakdown(rangeSummary.items, { untyped: 'No type yet' })");
+    expect(page).toContain("let level = $state<ExpenseBreakdownLevel>('types');");
+    expect(page.match(/\n      level,\n/g)).toHaveLength(1);
+    expect(page).toContain('        level,\n      })');
+    expect(page).toContain('printElement(summaryPaper)');
+    expect(page).toContain('href="/expense-types/assign"');
+  });
+
+  test('the expense editor offers each row its own section’s types and can add one', () => {
+    const page = readSource('src/routes/expenses/+page.svelte');
+
+    expect(page).toContain('entries={expenseTypeChoices(expenseTypes, category, row.typeId)}');
+    expect(page).toContain('onAddNew={(name) => addType(category, name)}');
+    expect(page).toContain('bind:selectedId={row.typeId} bind:text={row.typeText}');
+    expect(page).toContain('sections = expenseEditorSections(draft.items, expenseTypes);');
+  });
+
+  test('locked expenses get a type without touching their report', () => {
+    const page = readSource('src/routes/expense-types/assign/+page.svelte');
+
+    expect(page).toContain('assignExpenseItemType(await getDb(), item.itemId, typeId)');
+    expect(page).toContain('if (item.sectionLocked && item.category !== category) return [];');
+  });
+});

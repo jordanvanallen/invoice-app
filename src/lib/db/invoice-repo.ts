@@ -11,7 +11,7 @@ import {
   type IdentifiedLine,
 } from '../validation';
 import { getSettings } from './settings-repo';
-import { takenSeqs } from './numbering-repo';
+import { earlierInvoiceCeiling, takenSeqs } from './numbering-repo';
 import type { ClosedDateRange } from '../history/history';
 
 export interface DraftHeader {
@@ -151,7 +151,7 @@ export async function saveDraft(
 ): Promise<void> {
   const year = deriveInvoiceYear(draft.issueDate, draft.year);
   if (draft.seq !== undefined && draft.seq !== null) {
-    validateSeqResult(draft.seq, await takenSeqs(db, year, invoiceId));
+    await validateSeq(db, draft.seq, year, invoiceId);
   }
   const updateSequence = draft.seq !== undefined;
   const sequenceAssignment = updateSequence
@@ -198,8 +198,13 @@ export async function saveDraftInDateOrder(
   });
 }
 
-function validateSeqResult(seq: number, taken: number[]): void {
-  const result = checkOverride(seq, taken);
+/** Throws when `seq` is taken this year or falls among the year's earlier invoices. */
+async function validateSeq(db: Db, seq: number, year: number, invoiceId: number): Promise<void> {
+  const [taken, earlierThrough] = await Promise.all([
+    takenSeqs(db, year, invoiceId),
+    earlierInvoiceCeiling(db, year),
+  ]);
+  const result = checkOverride(seq, taken, earlierThrough);
   if (!result.ok) throw new Error(result.message);
 }
 
@@ -208,6 +213,8 @@ const MAX_AUTOMATIC_RESERVATION_ATTEMPTS = 3;
 interface AutomaticSequenceState {
   last_seq: number | null;
   max_seq: number | null;
+  /** Highest earlier-invoice number for the year; automatic numbers continue above it. */
+  earlier_max_seq: number | null;
 }
 
 async function readAutomaticSequenceState(
@@ -219,10 +226,11 @@ async function readAutomaticSequenceState(
     `SELECT
        (SELECT last_seq FROM year_counters WHERE year = ?) AS last_seq,
        (SELECT MAX(seq) FROM invoices
-         WHERE year = ? AND seq IS NOT NULL AND id != ?) AS max_seq`,
-    [year, year, invoiceId],
+         WHERE year = ? AND seq IS NOT NULL AND id != ?) AS max_seq,
+       (SELECT MAX(seq) FROM earlier_invoices WHERE year = ?) AS earlier_max_seq`,
+    [year, year, invoiceId, year],
   );
-  return state ?? { last_seq: null, max_seq: null };
+  return state ?? { last_seq: null, max_seq: null, earlier_max_seq: null };
 }
 
 function isAffectedRowConflict(error: unknown): boolean {
@@ -306,10 +314,7 @@ export async function finalizeInvoice(db: Db, invoiceId: number): Promise<Finali
 
   const settings = await getSettings(db);
   if (normalizedDraft.seq !== null) {
-    validateSeqResult(
-      normalizedDraft.seq,
-      await takenSeqs(db, normalizedDraft.year, invoiceId),
-    );
+    await validateSeq(db, normalizedDraft.seq, normalizedDraft.year, invoiceId);
   }
 
   const automatic = normalizedDraft.seq === null;
@@ -319,7 +324,7 @@ export async function finalizeInvoice(db: Db, invoiceId: number): Promise<Finali
     let reservation: DbStatement;
     if (normalizedDraft.seq === null) {
       const state = await readAutomaticSequenceState(db, normalizedDraft.year, invoiceId);
-      seq = Math.max(state.last_seq ?? 0, state.max_seq ?? 0) + 1;
+      seq = Math.max(state.last_seq ?? 0, state.max_seq ?? 0, state.earlier_max_seq ?? 0) + 1;
       reservation = state.last_seq === null
         ? {
             sql: `INSERT INTO year_counters (year, last_seq)
@@ -358,12 +363,17 @@ export async function finalizeInvoice(db: Db, invoiceId: number): Promise<Finali
                     SELECT 1 FROM invoices other
                     WHERE other.year = ? AND other.seq = ? AND other.id != ?
                   )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM earlier_invoices earlier
+                    WHERE earlier.year = ? AND earlier.seq >= ?
+                  )
                   AND NOT ${COMPLETED_IDENTIFIER_CONFLICT_SQL}`,
           params: [
             seq, normalizedDraft.year, snapshot.issueDate,
             snapshot.totals.subtotalCents, snapshot.totals.taxCents, snapshot.totals.totalCents,
             JSON.stringify(snapshot), invoiceId, draftRevision,
             normalizedDraft.year, seq, invoiceId,
+            normalizedDraft.year, seq,
             invoiceId,
           ],
           expectedRowsAffected: 1,
@@ -682,7 +692,11 @@ export async function peekNextSeq(db: Db, year: number, excludeInvoiceId?: numbe
     params,
   );
   const counter = await db.select<{ last_seq: number }>('SELECT last_seq FROM year_counters WHERE year = ?', [year]);
-  return Math.max(counter[0]?.last_seq ?? 0, rows[0]?.max_seq ?? 0) + 1;
+  return Math.max(
+    counter[0]?.last_seq ?? 0,
+    rows[0]?.max_seq ?? 0,
+    await earlierInvoiceCeiling(db, year),
+  ) + 1;
 }
 
 /** Cancel a finalized invoice: mark it void (kept in the DB, excluded from totals/History). */

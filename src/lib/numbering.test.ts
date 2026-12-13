@@ -25,3 +25,19 @@ describe('checkOverride', () => {
     expect(checkOverride(11.5, taken)).toEqual({ ok: false, message: 'Invoice number must be a positive integer.' });
   });
 });
+
+describe('checkOverride with earlier invoices', () => {
+  test('rejects every number up to the highest earlier invoice, taken or not', () => {
+    const kept = { ok: false, message: 'Invoice numbers 1 to 9 are kept for earlier invoices this year.' };
+    expect(checkOverride(9, [1, 2, 9], 9)).toEqual(kept);
+    expect(checkOverride(5, [1, 2, 9], 9)).toEqual(kept);
+    expect(checkOverride(1, [1], 1)).toEqual({
+      ok: false, message: 'Invoice number 1 is kept for an earlier invoice this year.',
+    });
+  });
+
+  test('accepts the number after the earlier invoices and still warns about a gap', () => {
+    expect(checkOverride(10, [1, 2, 9], 9)).toEqual({ ok: true });
+    expect(checkOverride(12, [1, 2, 9], 9)).toEqual({ ok: true, message: 'This skips numbers 10–11, leaving a gap.' });
+  });
+});

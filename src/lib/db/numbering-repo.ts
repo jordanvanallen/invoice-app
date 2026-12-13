@@ -29,14 +29,30 @@ export async function reserveSeq(db: Db, year: number, seq: number): Promise<num
   return seq;
 }
 
-/** Sequences already assigned to invoices in a year (for override validation). */
+/**
+ * Sequences already assigned in a year (for override validation): invoices made
+ * in the app plus earlier invoices recorded as totals.
+ */
 export async function takenSeqs(db: Db, year: number, excludeInvoiceId?: number): Promise<number[]> {
   const params: unknown[] = [year];
   const exclude = excludeInvoiceId === undefined ? '' : ' AND id != ?';
   if (excludeInvoiceId !== undefined) params.push(excludeInvoiceId);
+  params.push(year);
   const rows = await db.select<{ seq: number }>(
-    `SELECT seq FROM invoices WHERE year = ? AND seq IS NOT NULL${exclude} ORDER BY seq`,
+    `SELECT seq FROM invoices WHERE year = ? AND seq IS NOT NULL${exclude}
+      UNION
+     SELECT seq FROM earlier_invoices WHERE year = ?
+      ORDER BY seq`,
     params,
   );
   return rows.map((r) => r.seq);
+}
+
+/** Highest number recorded as an earlier invoice in a year, or 0 when there are none. */
+export async function earlierInvoiceCeiling(db: Db, year: number): Promise<number> {
+  const [row] = await db.select<{ max_seq: number | null }>(
+    'SELECT MAX(seq) AS max_seq FROM earlier_invoices WHERE year = ?',
+    [year],
+  );
+  return row?.max_seq ?? 0;
 }

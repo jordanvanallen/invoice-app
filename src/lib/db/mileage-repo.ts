@@ -380,3 +380,17 @@ export async function restoreMileageReport(db: Db, reportId: number): Promise<vo
     );
   }
 }
+
+/** Finalized mileage reports dated in an inclusive range (or All time): how many, and their total km. */
+export async function mileageRollupForRange(
+  db: Db,
+  range: { readonly start: string; readonly end: string } | null,
+): Promise<{ reportCount: number; totalKm: number }> {
+  const [row] = await db.select<{ report_count: number; total_km: number }>(
+    `SELECT COUNT(*) AS report_count, COALESCE(SUM(total_km), 0) AS total_km
+       FROM mileage_reports
+      WHERE status = 'finalized'${range === null ? '' : ' AND report_date >= ? AND report_date <= ?'}`,
+    range === null ? [] : [range.start, range.end],
+  );
+  return { reportCount: row?.report_count ?? 0, totalKm: row?.total_km ?? 0 };
+}

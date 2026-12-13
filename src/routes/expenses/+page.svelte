@@ -4,6 +4,7 @@
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
   import DatePicker from '$lib/components/DatePicker.svelte';
   import ExpenseView from '$lib/components/ExpenseView.svelte';
+  import FuzzyCombobox from '$lib/components/FuzzyCombobox.svelte';
   import SaveStatusChip from '$lib/components/SaveStatusChip.svelte';
   import StatusPill from '$lib/components/StatusPill.svelte';
   import { getDb } from '$lib/db';
@@ -16,6 +17,7 @@
     saveExpenseDraft,
     takenExpenseSequences,
   } from '$lib/db/expense-repo';
+  import { addExpenseType, listExpenseTypes } from '$lib/db/expense-type-repo';
   import {
     EXPENSE_CATEGORIES,
     EXPENSE_CATEGORY_LABELS,
@@ -27,6 +29,7 @@
   import type {
     ExpenseCategory,
     ExpenseDraft,
+    ExpenseType,
     SectionedExpenseSnapshot,
   } from '$lib/expense/types';
   import { formatCents, formatDollars } from '$lib/money';
@@ -53,6 +56,7 @@
     expenseEditorSections,
     expenseRowFieldId,
     expenseRowWarningsByUid,
+    expenseTypeChoices,
     expenseUndoButtonId,
     firstExpenseBlockerTarget,
     moveExpenseEditorRow,
@@ -70,6 +74,7 @@
     resolveExpenseSequenceState,
     shouldFillDefaultExpenseSequence,
   } from '$lib/ui/expenseSequence';
+  import { addAndRefreshComboboxEntry, type ComboboxAddNewResult } from '$lib/ui/combobox';
   import { handleAutosavingWindowCloseRequest } from '$lib/ui/windowClose';
 
   const ADD_LABELS: Record<ExpenseCategory, string> = {
@@ -93,6 +98,7 @@
   let periodEnd = $state('');
   let sequenceText = $state('');
   let sections = $state<ExpenseEditorSections>(emptyExpenseEditorSections());
+  let expenseTypes = $state<ExpenseType[]>([]);
   let undo = $state<RemovedExpenseRow | null>(null);
   let undoTimer: ReturnType<typeof setTimeout> | null = null;
   let takenSequences = $state<number[]>([]);
@@ -173,6 +179,18 @@
     void focusAfterRender(expenseRowFieldId(restored, 'date'));
   }
 
+  /** Add a type to one section from a row's Type field and offer it to every row at once. */
+  async function addType(category: ExpenseCategory, name: string): Promise<ComboboxAddNewResult> {
+    const outcome = await addAndRefreshComboboxEntry({
+      noun: 'expense type',
+      label: name,
+      add: async (label) => addExpenseType(await getDb(), category, label),
+      refresh: async () => listExpenseTypes(await getDb()),
+    });
+    if (outcome.entries) expenseTypes = outcome.entries;
+    return outcome.result;
+  }
+
   function normalizeAmount(row: ExpenseEditorRow) {
     const cents = expenseAmountCents(row.amountText);
     if (cents > 0) row.amountText = formatCents(cents);
@@ -216,11 +234,12 @@
     }
     reportId = id;
     const draft = await loadExpenseDraft(db, id);
+    expenseTypes = await listExpenseTypes(db);
     reportDate = draft.reportDate;
     periodStart = draft.periodStart;
     periodEnd = draft.periodEnd;
     sequenceText = draft.seq === null ? '' : String(draft.seq);
-    sections = expenseEditorSections(draft.items);
+    sections = expenseEditorSections(draft.items, expenseTypes);
     lastSavedJson = JSON.stringify(buildDraft());
     makeAutosave();
     loaded = true;
@@ -415,7 +434,7 @@
     {#if sections[category].length === 0}
       <p class="section-empty">No {label.toLowerCase()} yet.</p>
     {:else}
-      <div class="row row-head" aria-hidden="true"><span>Date</span><span>Description</span><span>Amount</span><span></span></div>
+      <div class="row row-head" aria-hidden="true"><span>Date</span><span>Type</span><span>Description</span><span>Amount</span><span></span></div>
     {/if}
     {#each sections[category] as row, index (row.uid)}
       {@const rowLabel = `${EXPENSE_CATEGORY_ROW_NOUNS[category]} ${index + 1}`}
@@ -425,6 +444,14 @@
           <DatePicker bind:value={row.date} ariaLabel={`${rowLabel} date`}
             fieldId={expenseRowFieldId(row.uid, 'date')} block />
         </label>
+        <div class="type-cell"><span class="mobile-label">Type</span>
+          <FuzzyCombobox label="" noun="expense type" placeholder="Pick a type"
+            ariaLabel={`${rowLabel} type`} inputId={expenseRowFieldId(row.uid, 'type')}
+            entries={expenseTypeChoices(expenseTypes, category, row.typeId)}
+            onAddNew={(name) => addType(category, name)}
+            warning={row.typeId === null && row.typeText.trim() ? 'Pick a type from the list, or add this one.' : ''}
+            bind:selectedId={row.typeId} bind:text={row.typeText} />
+        </div>
         <label><span class="mobile-label">Description</span>
           <input id={expenseRowFieldId(row.uid, 'description')} bind:value={row.description}
             aria-label={`${rowLabel} description`} placeholder={PLACEHOLDERS[category]} />
@@ -446,6 +473,9 @@
           <div class="warns">
             {#each rowWarnings as warning}<span>⚠ {warning}</span>{/each}
           </div>
+        {/if}
+        {#if row.typeId === null && !row.typeText.trim() && (row.description.trim() || row.amountText.trim())}
+          <p class="type-hint">No type yet. This expense still counts in the totals and is listed under “Other” in summaries.</p>
         {/if}
       </div>
     {/each}
@@ -507,7 +537,7 @@
   </div>
 
   {#if showExpenseHint}
-    <p class="empty-hint">Add each expense to the Vehicle or General/Admin section below. Rows stay where you put them until you sort, preview, or finish.</p>
+    <p class="empty-hint">Add each expense to the Vehicle or General/Admin section below, and pick a type such as Fuel or Office supplies so summaries can total it separately. Rows stay where you put them until you sort, preview, or finish.</p>
   {/if}
 
   <div class="row-tools">
@@ -597,14 +627,20 @@
   .secondary-button:hover:not(:disabled) { background: var(--accent-tint); }
   .secondary-button:disabled { opacity: .55; cursor: default; }
   .sections { display: flex; flex-direction: column; gap: var(--sp-6); margin-bottom: 96px; }
-  .expenses { container-type: inline-size; overflow: hidden; }
+  /* Not clipped: a row's Type list must be able to drop below the card. The header and the
+     add button round their own corners instead. */
+  .expenses { container-type: inline-size; overflow: visible; }
+  .expenses > .section-head { border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  .expenses > .add { border-radius: 0 0 var(--r-lg) var(--r-lg); }
   .section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
   .vehicle .section-head { background: var(--accent-tint); }
   .general .section-head { background: var(--bg-sunken); }
   h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
   .section-head .meta { color: var(--text-secondary); font-weight: 600; }
   .section-empty { margin: 0; padding: var(--sp-4); color: var(--text-muted); }
-  .row { display: grid; grid-template-columns: calc(220px * var(--fs-scale)) minmax(220px, 1fr) 170px calc(88px + var(--sp-2)); gap: var(--sp-3); align-items: end; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+  .row { display: grid; grid-template-columns: calc(220px * var(--fs-scale)) minmax(96px, 0.6fr) minmax(96px, 1fr) 170px calc(88px + var(--sp-2)); gap: var(--sp-3); align-items: start; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); }
+  .type-cell { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 600; }
+  .type-hint { grid-column: 1 / -1; margin: 0; color: var(--text-muted); font-size: var(--fs-sm); }
   .row-head { color: var(--text-secondary); font-size: var(--fs-sm); font-weight: 700; align-items: center; padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
   .mobile-label { display: none; }
   .money-input { display: flex; align-items: center; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg-surface); padding-left: var(--sp-3); color: var(--text-secondary); }
@@ -639,7 +675,7 @@
   .preview-bar { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--bg-surface); color: var(--text-secondary); }
   .preview-body { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-6); display: flex; justify-content: center; align-items: flex-start; }
   @media (max-width: 1000px) {
-    .row { grid-template-columns: calc(200px * var(--fs-scale)) minmax(160px, 1fr) 150px calc(88px + var(--sp-2)); }
+    .row { grid-template-columns: calc(200px * var(--fs-scale)) minmax(96px, 0.6fr) minmax(96px, 1fr) 150px calc(88px + var(--sp-2)); }
   }
   @container (max-width: 820px) {
     .head { flex-wrap: wrap; }

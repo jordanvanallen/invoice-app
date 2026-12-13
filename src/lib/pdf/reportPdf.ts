@@ -1,0 +1,109 @@
+import type { ReportBlock, ReportDoc, ReportRow, ReportTable } from '../report/reportDoc';
+import { assertReportDoc } from '../report/reportDoc';
+
+const TEAL = '#0E7C7B';
+const MUTED = '#5A6663';
+const INK = '#1C2826';
+const GROUP_FILL = '#F1EFEA';
+
+function tableWidths(table: ReportTable): Array<string | number> {
+  return table.columns.map((column) => (
+    column.width === 'fill' ? '*' : column.width === 'fit' ? 'auto' : column.width
+  ));
+}
+
+function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
+  const bold = reportRow.kind === 'group' || reportRow.kind === 'subtotal' || reportRow.kind === 'total';
+  const cells: unknown[] = [];
+  reportRow.cells.forEach((entry, index) => {
+    const column = table.columns[cells.length];
+    const right = (entry.align ?? column?.align) === 'right';
+    cells.push({
+      text: entry.text,
+      ...(right ? { alignment: 'right', noWrap: true } : {}),
+      ...(bold ? { bold: true } : {}),
+      ...(reportRow.kind === 'group' ? { fillColor: GROUP_FILL } : {}),
+      ...(reportRow.kind === 'total' && table.boxed ? { color: TEAL, fontSize: 12 } : {}),
+      ...(reportRow.kind === 'indent' && index === 0 ? { margin: [14, 0, 0, 0] } : {}),
+      ...(entry.colSpan && entry.colSpan > 1 ? { colSpan: entry.colSpan } : {}),
+    });
+    // pdfmake needs a placeholder cell for every column a span covers.
+    for (let extra = 1; extra < (entry.colSpan ?? 1); extra += 1) cells.push({});
+  });
+  return cells;
+}
+
+function tableNode(table: ReportTable): Record<string, unknown> {
+  const header = table.showHeader
+    ? [table.columns.map((column) => ({
+        text: column.header,
+        style: 'th',
+        ...(column.align === 'right' ? { alignment: 'right' } : {}),
+      }))]
+    : [];
+  const node = {
+    table: {
+      ...(table.showHeader ? { headerRows: 1 } : {}),
+      dontBreakRows: true,
+      widths: tableWidths(table),
+      body: [...header, ...table.rows.map((reportRow) => bodyRow(reportRow, table))],
+    },
+    layout: table.boxed ? 'noBorders' : 'lightHorizontalLines',
+  };
+  if (!table.boxed) return node;
+  return {
+    margin: [0, 16, 0, 0],
+    table: { widths: ['*'], body: [[node]] },
+    layout: {
+      hLineWidth: () => 1.2,
+      vLineWidth: () => 1.2,
+      hLineColor: () => TEAL,
+      vLineColor: () => TEAL,
+      paddingLeft: () => 6,
+      paddingRight: () => 6,
+      paddingTop: () => 4,
+      paddingBottom: () => 4,
+    },
+  };
+}
+
+function blockNode(block: ReportBlock): Record<string, unknown> {
+  if (block.type === 'heading') return { text: block.text, style: 'sectionHead', margin: [0, 16, 0, 4] };
+  if (block.type === 'note') return { text: block.text, style: 'note', margin: [0, 6, 0, 0] };
+  return tableNode(block);
+}
+
+/** A pdfmake document for a report: one titled part per sheet, with page numbers. Pure. */
+export function buildReportPdf(report: ReportDoc): Record<string, unknown> {
+  assertReportDoc(report);
+  const content = report.pages.flatMap((page, index) => [
+    {
+      text: page.title,
+      fontSize: 22,
+      bold: true,
+      color: TEAL,
+      ...(index > 0 ? { pageBreak: 'before' } : {}),
+    },
+    { text: report.byline, color: MUTED, margin: [0, 2, 0, 0] },
+    { text: report.rangeLabel, color: MUTED, fontSize: 9, margin: [0, 2, 0, 12] },
+    ...page.blocks.map(blockNode),
+  ]);
+  return {
+    pageSize: 'LETTER',
+    pageMargins: [40, 40, 40, 50],
+    defaultStyle: { fontSize: 10, color: INK },
+    content,
+    footer: (currentPage: number, pageCount: number) => ({
+      text: `Page ${currentPage} of ${pageCount}`,
+      alignment: 'right',
+      color: MUTED,
+      fontSize: 8,
+      margin: [40, 16, 40, 0],
+    }),
+    styles: {
+      th: { bold: true, color: TEAL, fontSize: 8 },
+      sectionHead: { bold: true, color: TEAL, fontSize: 12 },
+      note: { color: MUTED, fontSize: 9 },
+    },
+  };
+}

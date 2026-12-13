@@ -16,10 +16,14 @@
       { href: '/mileage-reports', label: 'New Mileage Report' },
       { href: '/mileage-history', label: 'History' },
     ] },
+    { id: 'reports', label: 'Reports', items: [
+      { href: '/year-end', label: 'Year-End Report' },
+    ] },
     { id: 'lists', label: 'Lists', items: [
       { href: '/clients', label: 'Clients' },
       { href: '/locations', label: 'Locations' },
       { href: '/approvers', label: 'Approvers' },
+      { href: '/expense-types', label: 'Expense Types' },
     ] },
     { id: 'settings', label: 'Settings', items: [
       { href: '/settings', label: 'General' },
@@ -69,7 +73,9 @@
      The rail width scales with text size so labels don't wrap at Large/Extra-large. */
   .shell { display:grid; grid-template-columns:calc(220px * var(--fs-scale)) 1fr; height:100vh; overflow:hidden; }
   nav { background:var(--bg-surface); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; }
-  .nav-groups { flex:1; min-height:0; overflow-y:auto; padding:var(--sp-3); }
+  /* When the list is taller than the window it scrolls up and down only, behind a slim scrollbar,
+     so the labels keep their width. */
+  .nav-groups { flex:1; min-height:0; overflow-y:auto; padding:var(--sp-3); overflow-x:hidden; scrollbar-width:thin; }
   .nav-group + .nav-group { margin-top:var(--sp-6); }
   .nav-group h2 {
     display:flex; align-items:center; min-height:calc(36px * var(--fs-scale));

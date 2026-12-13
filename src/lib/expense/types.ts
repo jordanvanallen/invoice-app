@@ -5,10 +5,24 @@ export type ExpenseStatus = 'draft' | 'finalized' | 'void';
 /** Report section an expense row belongs to; persisted in expense_items.category. */
 export type ExpenseCategory = 'vehicle' | 'general';
 
+/** A user-editable kind of expense within one section, e.g. Tires under Vehicle. */
+export interface ExpenseType {
+  id: number;
+  category: ExpenseCategory;
+  name: string;
+  active: boolean;
+}
+
 export interface ExpenseItem {
   position: number;
   /** Rows saved before sections existed read back as 'general' (schema v7 default). */
   category: ExpenseCategory;
+  /**
+   * Optional link to an expense_types row in the same section; absent or null
+   * means no type. Used only to group summaries: it is never frozen into a
+   * report's snapshot, so a locked report always reprints exactly as saved.
+   */
+  typeId?: number | null;
   /** ISO date string, e.g. "2026-07-15". */
   date: string;
   description: string;
@@ -93,6 +107,21 @@ export interface ExpenseSummaryItemRow {
    * 'general' by migration default, so summaries must not split on it.
    */
   category: ExpenseCategory;
+  /**
+   * The section this row can be reported under, or null when it is not known:
+   * the row belongs to a report locked before sections existed and has not been
+   * given a type since. Summaries split on this, never on `category`.
+   */
+  section: ExpenseCategory | null;
+  /**
+   * True when the row's report froze its sections, so the row can only take a
+   * type from its own section. False for older reports, where choosing a type
+   * also decides the section.
+   */
+  sectionLocked: boolean;
+  typeId: number | null;
+  /** The type's current name, or '' when the row has no type. */
+  typeName: string;
   description: string;
   amountCents: Cents;
 }

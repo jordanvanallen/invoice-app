@@ -43,6 +43,7 @@ interface ExpenseItemRow {
   date: string;
   description: string;
   amount_cents: number;
+  type_id: number | null;
 }
 
 /** The schema CHECK makes this unreachable; fail loudly rather than let an editor autosave drop the row. */
@@ -67,7 +68,7 @@ export async function loadExpenseDraft(db: Db, reportId: number): Promise<Expens
   );
   if (!head) throw new Error(`Expense report ${reportId} does not exist.`);
   const rows = await db.select<ExpenseItemRow>(
-    `SELECT position, category, date, description, amount_cents
+    `SELECT position, category, date, description, amount_cents, type_id
        FROM expense_items
       WHERE expense_report_id = ?
       ORDER BY position, id`,
@@ -85,6 +86,8 @@ export async function loadExpenseDraft(db: Db, reportId: number): Promise<Expens
       date: row.date,
       description: row.description,
       amountCents: row.amount_cents,
+      // Present only when set, so an untyped row loads exactly as it did before types existed.
+      ...(row.type_id === null || row.type_id === undefined ? {} : { typeId: row.type_id }),
     })),
   };
 }
@@ -122,11 +125,14 @@ function replaceExpenseItemStatements(
   return [
     { sql: 'DELETE FROM expense_items WHERE expense_report_id = ?', params: [reportId] },
     ...items.map((item) => ({
+      // A type that was deleted meanwhile, or belongs to the other section, saves as no type.
       sql: `INSERT INTO expense_items
-              (expense_report_id, position, category, date, description, amount_cents)
-            VALUES (?, ?, ?, ?, ?, ?)`,
+              (expense_report_id, position, category, date, description, amount_cents, type_id)
+            VALUES (?, ?, ?, ?, ?, ?,
+                    (SELECT id FROM expense_types WHERE id = ? AND category = ?))`,
       params: [
         reportId, item.position, item.category, item.date, item.description, item.amountCents,
+        item.typeId ?? null, item.category,
       ],
     })),
   ];
@@ -360,7 +366,16 @@ interface ExpenseSummaryItemDbRow {
   category: ExpenseCategory;
   description: string;
   amount_cents: number;
+  type_id: number | null;
+  type_name: string | null;
 }
+
+/**
+ * True for a report whose snapshot froze Vehicle and General/Admin sections.
+ * JSON escapes quotes inside string values, so this exact text can only be the
+ * snapshot's own `snapshotVersion` field, never part of a description.
+ */
+const SECTIONED_REPORT_SQL = `instr(COALESCE(snapshot_json, ''), '"snapshotVersion":2') > 0`;
 
 function expenseRangeSql(range: ClosedDateRange | null): {
   where: string;
@@ -378,8 +393,9 @@ export async function expenseSummaryForRange(
 ): Promise<ExpenseSummaryData> {
   const { where, params } = expenseRangeSql(range);
   const [reportRows, itemRows] = await Promise.all([
-    db.select<ExpenseListRow>(
-      `SELECT id, year, seq, report_date, total_cents, status
+    db.select<ExpenseListRow & { sectioned: number }>(
+      `SELECT id, year, seq, report_date, total_cents, status,
+              ${SECTIONED_REPORT_SQL} AS sectioned
          FROM expense_reports
         WHERE status = 'finalized'${where}
         ORDER BY year ASC, seq ASC`,
@@ -395,9 +411,12 @@ export async function expenseSummaryForRange(
               ei.position,
               ei.category,
               ei.description,
-              ei.amount_cents
+              ei.amount_cents,
+              ei.type_id,
+              et.name AS type_name
          FROM expense_reports er
          JOIN expense_items ei ON ei.expense_report_id = er.id
+         LEFT JOIN expense_types et ON et.id = ei.type_id
         WHERE er.status = 'finalized'${where.replaceAll('report_date', 'er.report_date')}
         ORDER BY ei.date ASC, er.year ASC, er.seq ASC, ei.position ASC, ei.id ASC`,
       params,
@@ -405,17 +424,27 @@ export async function expenseSummaryForRange(
   ]);
 
   const reports = reportRows.map(toExpenseSummaryReport);
-  const items: ExpenseSummaryItemRow[] = itemRows.map((row) => ({
-    reportId: row.report_id,
-    reportNumber: `${row.report_seq}-${row.report_year}`,
-    reportDate: row.report_date,
-    itemId: row.item_id,
-    itemDate: row.item_date,
-    position: row.position,
-    category: row.category,
-    description: row.description,
-    amountCents: row.amount_cents,
-  }));
+  const sectionedReports = new Set(reportRows.filter((row) => row.sectioned).map((row) => row.id));
+  const items: ExpenseSummaryItemRow[] = itemRows.map((row) => {
+    const sectionLocked = sectionedReports.has(row.report_id);
+    const typeId = row.type_id ?? null;
+    return {
+      reportId: row.report_id,
+      reportNumber: `${row.report_seq}-${row.report_year}`,
+      reportDate: row.report_date,
+      itemId: row.item_id,
+      itemDate: row.item_date,
+      position: row.position,
+      category: row.category,
+      // An older report's stored 'general' is only a default until a type confirms the section.
+      section: sectionLocked || typeId !== null ? row.category : null,
+      sectionLocked,
+      typeId,
+      typeName: row.type_name ?? '',
+      description: row.description,
+      amountCents: row.amount_cents,
+    };
+  });
   return { reports, items };
 }
 

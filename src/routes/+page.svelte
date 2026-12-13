@@ -11,7 +11,7 @@
   import { loadClients, loadLocations, loadApprovers, addClient as addClientDb, addLocation as addLocationDb, addApprover as addApproverDb } from '$lib/stores/catalog';
   import { getDb } from '$lib/db';
   import { createDraft, getOrCreateLatestDraft, loadDraft, saveDraft, saveDraftInDateOrder, listDrafts, deleteDraft, finalizeInvoice, peekNextSeq, loadBilledHistory, type BilledHistory, type DraftListItem, type SaveableDraft } from '$lib/db/invoice-repo';
-  import { takenSeqs } from '$lib/db/numbering-repo';
+  import { earlierInvoiceCeiling, takenSeqs } from '$lib/db/numbering-repo';
   import { formatInvoiceNumber } from '$lib/numbering';
   import { computeTotals } from '$lib/totals';
   import { buildFinalizedSnapshot } from '$lib/snapshot';
@@ -65,6 +65,7 @@
   let invoiceSeqText = $state('');
   let takenSequences = $state<number[]>([]);
   let takenSequencesYear = $state<number | null>(null);
+  let earlierThrough = $state(0);
   let todayIso = $state('');
   let completed = $state<EditorRow[]>([]);
   let noshow = $state<EditorRow[]>([]);
@@ -249,6 +250,7 @@
     invoiceYear: invoiceYear(),
     takenSequences,
     takenSequencesYear,
+    earlierThrough,
   }));
   const seqValidation = $derived(seqState.message);
   const seqHelper = $derived(seqState.helperMessage);
@@ -265,9 +267,10 @@
     const requestId = ++seqRefreshRequest;
     let cancelled = false;
     getDb().then(async (db) => {
-      const [next, taken] = await Promise.all([
+      const [next, taken, earlierCeiling] = await Promise.all([
         peekNextSeq(db, yr, currentInvoiceId),
         takenSeqs(db, yr, currentInvoiceId),
+        earlierInvoiceCeiling(db, yr),
       ]);
       if (
         cancelled ||
@@ -278,6 +281,7 @@
         return;
       }
       takenSequences = taken;
+      earlierThrough = earlierCeiling;
       takenSequencesYear = yr;
       if (shouldFillDefaultInvoiceSequence(invoiceSeqText)) {
         invoiceSeqText = String(next);

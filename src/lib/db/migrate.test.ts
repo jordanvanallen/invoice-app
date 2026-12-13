@@ -127,7 +127,7 @@ describe('runMigrations', () => {
   test('creates all tables and sets user_version', async () => {
     const db = await createSqlJsDb();
     const version = await runMigrations(db);
-    expect(version).toBe(7);
+    expect(version).toBe(8);
     const names = await tableNames(db);
     for (const t of ['settings', 'clients', 'locations', 'year_counters', 'invoices', 'line_items']) {
       expect(names).toContain(t);
@@ -140,7 +140,7 @@ describe('runMigrations', () => {
       expect(names).toContain(t);
     }
     const uv = await db.select<{ user_version: number }>('PRAGMA user_version');
-    expect(uv[0].user_version).toBe(7);
+    expect(uv[0].user_version).toBe(8);
     const s = await db.select<{ id: number }>('SELECT id FROM settings');
     expect(s).toEqual([{ id: 1 }]);
     // v2 added the logo column
@@ -186,7 +186,7 @@ describe('runMigrations', () => {
                '2026-06-30', 'ABCD1234', 1250, 3800)`,
     );
 
-    await expect(runMigrations(db)).resolves.toBe(7);
+    await expect(runMigrations(db)).resolves.toBe(8);
 
     expect(await db.select('SELECT year, seq, issue_date FROM invoices')).toEqual([
       { year: 2026, seq: 9, issue_date: '2026-07-01' },
@@ -222,7 +222,7 @@ describe('runMigrations', () => {
        VALUES (2, 2026, 8, 'finalized', '2026-07-13', '2026-07-06', '2026-07-12', 4294)`,
     );
 
-    await expect(runMigrations(db)).resolves.toBe(7);
+    await expect(runMigrations(db)).resolves.toBe(8);
 
     expect(await db.select(
       `SELECT id, year, seq, status, issue_date, period_start, period_end,
@@ -263,7 +263,7 @@ describe('runMigrations', () => {
     const db = await createSqlJsDb();
     await runMigrations(db);
     const schema = await schemaObjects(db);
-    await expect(runMigrations(db)).resolves.toBe(7);
+    await expect(runMigrations(db)).resolves.toBe(8);
     const s = await db.select<{ c: number }>('SELECT COUNT(*) AS c FROM settings');
     expect(s[0].c).toBe(1);
     expect(await schemaObjects(db)).toEqual(schema);
@@ -271,7 +271,7 @@ describe('runMigrations', () => {
 
   test('runs on adapters that do not support raw transaction commands', async () => {
     const db = withoutSqlTransactions(await createSqlJsDb());
-    await expect(runMigrations(db)).resolves.toBe(7);
+    await expect(runMigrations(db)).resolves.toBe(8);
     const s = await db.select<{ id: number }>('SELECT id FROM settings');
     expect(s).toEqual([{ id: 1 }]);
   });
@@ -284,7 +284,7 @@ describe('runMigrations', () => {
     await runMigrations(db);
 
     expect(batches).toBe(MIGRATIONS.length);
-    expect(await userVersion(inner)).toBe(7);
+    expect(await userVersion(inner)).toBe(8);
   });
 });
 
@@ -350,18 +350,23 @@ describe('version 7: expense categories and car mileage reports', () => {
     const db = await populatedVersion6();
     const before = await dumpTables(db);
 
-    await expect(runMigrations(db)).resolves.toBe(7);
+    await expect(runMigrations(db)).resolves.toBe(8);
 
     const after = await dumpTables(db);
     for (const [table, rows] of Object.entries(before)) {
       if (table === 'expense_items') continue;
-      expect(after[table], table).toEqual(rows);
+      // Version 8 seeds the starter expense types, which adds their AUTOINCREMENT counter.
+      const kept = table === 'sqlite_sequence'
+        ? after[table].filter((row) => (row as { name: string }).name !== 'expense_types')
+        : after[table];
+      expect(kept, table).toEqual(rows);
     }
-    // Existing expense rows keep every value and land in General; finalized
-    // snapshots (what reprints use) are untouched above.
+    // Existing expense rows keep every value, land in General, and have no type;
+    // finalized snapshots (what reprints use) are untouched above.
     expect(after.expense_items).toEqual(
-      before.expense_items.map((row) => ({ ...(row as object), category: 'general' })),
+      before.expense_items.map((row) => ({ ...(row as object), category: 'general', type_id: null })),
     );
+    expect(after.earlier_invoices).toEqual([]);
     expect(after.mileage_year_counters).toEqual([]);
     expect(after.mileage_reports).toEqual([]);
     expect(after.mileage_trips).toEqual([]);
@@ -464,6 +469,69 @@ describe('version 7: expense categories and car mileage reports', () => {
 
     // With the conflict removed, the same upgrade completes on the next launch.
     await db.execute('DROP INDEX idx_mileage_trips_report');
-    await expect(runMigrations(adapt(db))).resolves.toBe(7);
+    await expect(runMigrations(adapt(db))).resolves.toBe(8);
+  });
+});
+
+describe('version 8: earlier invoices and expense types', () => {
+  test('creates earlier invoices, expense types with a starter list, and the item type link', async () => {
+    const db = await createSqlJsDb();
+    await runMigrations(db);
+
+    expect(await tableNames(db)).toEqual(expect.arrayContaining(['earlier_invoices', 'expense_types']));
+    const itemColumns = await db.select<{ name: string; type: string; notnull: number; dflt_value: string | null }>(
+      "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_info('expense_items')",
+    );
+    expect(itemColumns).toContainEqual({ name: 'type_id', type: 'INTEGER', notnull: 0, dflt_value: null });
+    expect(await db.select('PRAGMA foreign_key_list(expense_items)')).toContainEqual(
+      expect.objectContaining({ table: 'expense_types', from: 'type_id', to: 'id' }),
+    );
+
+    const types = await db.select<{ category: string; name: string; name_key: string; active: number }>(
+      'SELECT category, name, name_key, active FROM expense_types ORDER BY id',
+    );
+    expect(types.filter((type) => type.category === 'vehicle').map((type) => type.name)).toEqual([
+      'Fuel', 'Tires', 'Repairs & maintenance', 'Insurance', 'Parking & tolls', 'Licence & registration',
+    ]);
+    expect(types.filter((type) => type.category === 'general').map((type) => type.name)).toEqual([
+      'Computer & equipment', 'Software & subscriptions', 'Phone & internet', 'Office supplies', 'Professional fees',
+    ]);
+    for (const type of types) {
+      expect(type.name_key).toBe(type.name.toLowerCase());
+      expect(type.active).toBe(1);
+    }
+  });
+
+  test('enforces the earlier invoice and expense type constraints', async () => {
+    const db = await createSqlJsDb();
+    await runMigrations(db);
+
+    await db.execute(
+      `INSERT INTO earlier_invoices (year, seq, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+       VALUES (2026, 1, 10000, 1300, 1300, 11300)`,
+    );
+    for (const sql of [
+      // A number can be used once per year.
+      `INSERT INTO earlier_invoices (year, seq, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+       VALUES (2026, 1, 500, 1300, 65, 565)`,
+      `INSERT INTO earlier_invoices (year, seq, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+       VALUES (2026, 0, 500, 1300, 65, 565)`,
+      `INSERT INTO earlier_invoices (year, seq, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+       VALUES (2026, 2, -1, 1300, 0, -1)`,
+      // The stored total must be the subtotal plus its tax.
+      `INSERT INTO earlier_invoices (year, seq, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+       VALUES (2026, 3, 500, 1300, 65, 500)`,
+      "INSERT INTO expense_types (category, name, name_key) VALUES ('office', 'Paper', 'paper')",
+      "INSERT INTO expense_types (category, name, name_key) VALUES ('vehicle', 'FUEL', 'fuel')",
+    ]) {
+      await expect(db.execute(sql), sql).rejects.toThrow(/constraint/i);
+    }
+    // The same name may exist once in each section.
+    await db.execute("INSERT INTO expense_types (category, name, name_key) VALUES ('general', 'Fuel', 'fuel')");
+    // The same number is free again in another year.
+    await db.execute(
+      `INSERT INTO earlier_invoices (year, seq, subtotal_cents, tax_rate_bp, tax_cents, total_cents)
+       VALUES (2025, 1, 500, 0, 0, 500)`,
+    );
   });
 });

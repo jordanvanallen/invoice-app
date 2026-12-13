@@ -10,6 +10,7 @@ import {
   expenseEditorSections,
   expenseRowFieldId,
   expenseRowWarningsByUid,
+  expenseTypeChoices,
   expenseUndoButtonId,
   firstExpenseBlockerTarget,
   moveExpenseEditorRow,
@@ -291,5 +292,78 @@ describe('expense editor validation helpers', () => {
 
     expect(() => firstExpenseBlockerTarget(draftOf(sections), expenseEditorRowUids(sections).slice(1)))
       .toThrow('Expense rows and their ids are out of sync.');
+  });
+});
+
+describe('expense editor rows and their type', () => {
+  const types = [
+    { id: 1, category: 'vehicle' as const, name: 'Fuel', active: true },
+    { id: 2, category: 'vehicle' as const, name: 'Tires', active: false },
+    { id: 7, category: 'general' as const, name: 'Office supplies', active: true },
+  ];
+
+  test('a new row starts with no type', () => {
+    expect(newExpenseEditorRow('2026-07-10')).toMatchObject({ typeId: null, typeText: '' });
+  });
+
+  test('loads a saved type with its name, and drops one that is gone or from the other section', () => {
+    const sections = expenseEditorSections([
+      item({ position: 0, category: 'vehicle', description: 'Fill-up', typeId: 1 }),
+      item({ position: 1, category: 'vehicle', description: 'Deleted type', typeId: 99 }),
+      item({ position: 2, category: 'vehicle', description: 'Wrong section', typeId: 7 }),
+      item({ position: 3, category: 'general', description: 'Paper', typeId: 7 }),
+      item({ position: 4, category: 'general', description: 'No type' }),
+    ], types);
+
+    expect(sections.vehicle.map((row) => `${row.typeId}:${row.typeText}`)).toEqual(['1:Fuel', 'null:', 'null:']);
+    expect(sections.general.map((row) => `${row.typeId}:${row.typeText}`)).toEqual(['7:Office supplies', 'null:']);
+  });
+
+  test('saves the type id only for rows that have one', () => {
+    const sections = expenseEditorSections([
+      item({ position: 0, category: 'vehicle', typeId: 1 }),
+      item({ position: 1, category: 'general' }),
+    ], types);
+
+    const items = expenseDraftItems(sections);
+    expect(items[0]).toMatchObject({ category: 'vehicle', typeId: 1 });
+    expect('typeId' in items[1]).toBe(false);
+  });
+
+  test('typed text that was never picked from the list does not count as a type', () => {
+    const sections = expenseEditorSections([item({ position: 0, category: 'vehicle' })], types);
+    sections.vehicle[0].typeText = 'Fue';
+
+    expect('typeId' in expenseDraftItems(sections)[0]).toBe(false);
+  });
+
+  test('moving a row to the other section clears its type and leaves the original row alone', () => {
+    const sections = expenseEditorSections([item({ position: 0, category: 'vehicle', typeId: 1 })], types);
+    const fuel = sections.vehicle[0];
+
+    const moved = moveExpenseEditorRow(sections, fuel.uid, 'general');
+
+    expect(moved.general[0]).toMatchObject({ uid: fuel.uid, description: fuel.description, typeId: null, typeText: '' });
+    expect(fuel).toMatchObject({ typeId: 1, typeText: 'Fuel' });
+    expect('typeId' in expenseDraftItems(moved)[0]).toBe(false);
+  });
+
+  test('offers a section its active types, plus the row’s own type if it was switched off', () => {
+    expect(expenseTypeChoices(types, 'vehicle').map((type) => type.name)).toEqual(['Fuel']);
+    expect(expenseTypeChoices(types, 'vehicle', 2).map((type) => type.name)).toEqual(['Fuel', 'Tires']);
+    expect(expenseTypeChoices(types, 'general', 2).map((type) => type.name)).toEqual(['Office supplies']);
+  });
+
+  test('sorting and removing a row keep its type', () => {
+    const sections = expenseEditorSections([
+      item({ position: 0, category: 'vehicle', date: '2026-07-12', description: 'B', typeId: 1 }),
+      item({ position: 1, category: 'vehicle', date: '2026-07-02', description: 'A' }),
+    ], types);
+
+    const sorted = sortExpenseEditorSections(sections);
+    expect(sorted.vehicle.map((row) => `${row.description}:${row.typeId}`)).toEqual(['A:null', 'B:1']);
+
+    const removed = removeExpenseEditorRow(sorted, sorted.vehicle[1].uid)!;
+    expect(restoreExpenseEditorRow(removed.sections, removed.removed).vehicle[1]).toMatchObject({ typeId: 1, typeText: 'Fuel' });
   });
 });

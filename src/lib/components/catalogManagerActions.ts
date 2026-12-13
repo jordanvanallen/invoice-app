@@ -1,8 +1,13 @@
 import type { CatalogEntry, CatalogTable } from '$lib/db/catalog-repo';
 
+/** The saved lists the manager actions serve: the invoice catalogs and the expense type list. */
+export type CatalogKind = CatalogTable | 'expense_types';
+
 interface CommonOptions {
-  table: CatalogTable;
+  table: CatalogKind;
   noun: string;
+  /** Where a locked entry is in use, for the can't-delete message. Defaults to past invoices. */
+  usedOn?: string;
   entries: CatalogEntry[];
   refresh: () => Promise<CatalogEntry[]>;
 }
@@ -85,7 +90,7 @@ export async function runCatalogRename(options: RenameOptions): Promise<CatalogA
 
 export async function runCatalogAdd(options: AddOptions): Promise<CatalogAddResult> {
   const name = options.name.trim();
-  const existing = options.table === 'clients' || options.table === 'approvers'
+  const existing = options.table === 'clients' || options.table === 'approvers' || options.table === 'expense_types'
     ? options.entries.find((entry) => entry.name.toLowerCase() === name.toLowerCase())
     : undefined;
 
@@ -135,7 +140,7 @@ export async function runCatalogDelete(options: DeleteOptions): Promise<CatalogA
 
     return withRefreshedEntries(
       options,
-      `This ${options.noun} is used on past invoices, so "${options.entry.name}" can't be deleted — it was deactivated and is now hidden from new rows.`,
+      `This ${options.noun} is used on ${options.usedOn ?? 'past invoices'}, so "${options.entry.name}" can't be deleted — it was deactivated and is now hidden from new rows.`,
     );
   }
 

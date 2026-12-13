@@ -232,7 +232,7 @@
       "expectedRowsAffected": 1
     },
     {
-      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
+      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n                    SELECT 1 FROM earlier_invoices earlier\n                    WHERE earlier.year = ? AND earlier.seq >= ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
       "params": [
         6,
         2026,
@@ -246,6 +246,8 @@
         2026,
         6,
         2,
+        2026,
+        6,
         2
       ],
       "expectedRowsAffected": 1
@@ -262,7 +264,7 @@
       "expectedRowsAffected": 1
     },
     {
-      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
+      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n                    SELECT 1 FROM earlier_invoices earlier\n                    WHERE earlier.year = ? AND earlier.seq >= ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
       "params": [
         1,
         2027,
@@ -276,6 +278,8 @@
         2027,
         1,
         3,
+        2027,
+        1,
         3
       ],
       "expectedRowsAffected": 1
@@ -290,7 +294,7 @@
       ]
     },
     {
-      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
+      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n                    SELECT 1 FROM earlier_invoices earlier\n                    WHERE earlier.year = ? AND earlier.seq >= ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
       "params": [
         4,
         2026,
@@ -303,6 +307,8 @@
         1,
         2026,
         4,
+        4,
+        2026,
         4,
         4
       ],
@@ -318,7 +324,7 @@
       ]
     },
     {
-      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
+      "sql": "UPDATE invoices SET\n                  seq = ?, year = ?, status = 'finalized', finalized_at = ?,\n                  subtotal_cents = ?, tax_cents = ?, total_cents = ?, snapshot_json = ?\n                WHERE id = ? AND status = 'draft' AND draft_revision = ?\n                  AND NOT EXISTS (\n                    SELECT 1 FROM invoices other\n                    WHERE other.year = ? AND other.seq = ? AND other.id != ?\n                  )\n                  AND NOT EXISTS (\n                    SELECT 1 FROM earlier_invoices earlier\n                    WHERE earlier.year = ? AND earlier.seq >= ?\n                  )\n                  AND NOT EXISTS (\n  SELECT 1\n    FROM line_items mine\n    JOIN line_items other\n      ON other.id != mine.id\n     AND other.type = 'completed'\n     AND ((mine.vin8 != '' AND other.vin8 = mine.vin8)\n       OR (mine.inspection_number != '' AND other.inspection_number = mine.inspection_number))\n    JOIN invoices owner ON owner.id = other.invoice_id\n   WHERE mine.invoice_id = ?\n     AND mine.type = 'completed'\n     AND (owner.status = 'finalized' OR owner.id = mine.invoice_id))",
       "params": [
         5,
         2026,
@@ -331,6 +337,8 @@
         1,
         2026,
         5,
+        5,
+        2026,
         5,
         5
       ],

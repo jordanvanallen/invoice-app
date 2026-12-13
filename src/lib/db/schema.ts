@@ -191,4 +191,42 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX idx_mileage_trips_report ON mileage_trips(mileage_report_id, position)`,
     ],
   },
+  {
+    version: 8,
+    statements: [
+      `CREATE TABLE earlier_invoices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        year INTEGER NOT NULL,
+        seq INTEGER NOT NULL CHECK (seq > 0),
+        issue_date TEXT NOT NULL DEFAULT '',
+        subtotal_cents INTEGER NOT NULL CHECK (subtotal_cents >= 0),
+        tax_rate_bp INTEGER NOT NULL CHECK (tax_rate_bp >= 0),
+        tax_cents INTEGER NOT NULL CHECK (tax_cents >= 0),
+        total_cents INTEGER NOT NULL CHECK (total_cents = subtotal_cents + tax_cents),
+        UNIQUE (year, seq)
+      )`,
+      `CREATE TABLE expense_types (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL CHECK (category IN ('vehicle','general')),
+        name TEXT NOT NULL,
+        name_key TEXT NOT NULL,
+        active INTEGER NOT NULL DEFAULT 1
+      )`,
+      `CREATE UNIQUE INDEX idx_expense_types_category_name_key ON expense_types(category, name_key)`,
+      `ALTER TABLE expense_items ADD COLUMN type_id INTEGER REFERENCES expense_types(id)`,
+      `CREATE INDEX idx_expense_items_type ON expense_items(type_id)`,
+      `INSERT INTO expense_types (category, name, name_key) VALUES
+        ('vehicle', 'Fuel', 'fuel'),
+        ('vehicle', 'Tires', 'tires'),
+        ('vehicle', 'Repairs & maintenance', 'repairs & maintenance'),
+        ('vehicle', 'Insurance', 'insurance'),
+        ('vehicle', 'Parking & tolls', 'parking & tolls'),
+        ('vehicle', 'Licence & registration', 'licence & registration'),
+        ('general', 'Computer & equipment', 'computer & equipment'),
+        ('general', 'Software & subscriptions', 'software & subscriptions'),
+        ('general', 'Phone & internet', 'phone & internet'),
+        ('general', 'Office supplies', 'office supplies'),
+        ('general', 'Professional fees', 'professional fees')`,
+    ],
+  },
 ];

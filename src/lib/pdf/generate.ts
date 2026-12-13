@@ -10,6 +10,8 @@ import { buildExpenseSummaryDoc, type ExpenseSummaryInput } from './expenseSumma
 import type { MileageSnapshot } from '../mileage/types';
 import { buildMileageDoc } from './mileageDoc';
 import { getInvoiceFolder } from '../stores/prefs';
+import type { ReportDoc } from '../report/reportDoc';
+import { buildReportPdf } from './reportPdf';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // pdfmake 0.3's vfs_fonts module IS the font map (keys are 'Roboto-Regular.ttf' …),
@@ -111,6 +113,16 @@ export function saveExpenseSummaryPdf(
   fileName: string,
 ): Promise<SaveResult> {
   return savePdfDoc(buildExpenseSummaryDoc(input), fileName, 'expense-summaries');
+}
+
+/** PDF bytes for any report built on the shared report model (exposed for tests). */
+export function reportPdfBytes(report: ReportDoc): Promise<Uint8Array> {
+  return docBytes(buildReportPdf(report));
+}
+
+/** Save the year-end report an accountant receives, filed under `year-end-reports/`. */
+export function saveYearEndPdf(report: ReportDoc, year: number): Promise<SaveResult> {
+  return savePdfDoc(buildReportPdf(report), `Year-End-Report-${year}.pdf`, 'year-end-reports');
 }
 
 /** Open a saved PDF in the system's default viewer; fall back to a file:// URL

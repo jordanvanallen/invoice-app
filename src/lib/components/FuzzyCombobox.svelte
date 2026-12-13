@@ -24,6 +24,8 @@
     invalid = false,
     error = '',
     onEdited = () => {},
+    ariaLabel = '',
+    placeholder = '',
   }: {
     label: string;
     entries?: { id: number; name: string }[];
@@ -37,6 +39,9 @@
     invalid?: boolean;
     error?: string;
     onEdited?: () => void;
+    /** Accessible name when there is no visible `label`. */
+    ariaLabel?: string;
+    placeholder?: string;
   } = $props();
 
   let open = $state(false);
@@ -153,6 +158,8 @@
       aria-describedby={describedBy}
       aria-required={required}
       aria-busy={pending}
+      aria-label={ariaLabel || undefined}
+      placeholder={placeholder || undefined}
       value={text}
       bind:this={inputEl}
       class:linked={selectedId !== null}

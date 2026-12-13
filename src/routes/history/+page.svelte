@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
+  import { page } from '$app/stores';
   import BigButton from '$lib/components/BigButton.svelte';
+  import EarlierInvoicesCard from '$lib/components/EarlierInvoicesCard.svelte';
   import HistoryRangeControls from '$lib/components/HistoryRangeControls.svelte';
   import { getDb } from '$lib/db';
+  import { listEarlierInvoices } from '$lib/db/earlier-invoice-repo';
   import {
     duplicateInvoice,
     listFinalizedInvoices,
@@ -15,6 +18,12 @@
     unvoidInvoice,
     type InvoiceListItem,
   } from '$lib/db/invoice-repo';
+  import {
+    earlierInvoiceInRange,
+    earlierInvoiceNumber,
+    sumEarlierInvoices,
+    type EarlierInvoice,
+  } from '$lib/earlierInvoices';
   import {
     calendarYearRange,
     createHistorySearchLifecycle,
@@ -53,6 +62,11 @@
   let busyAction = $state('');
   let actionError = $state('');
   const currentYear = new Date().getFullYear();
+  // Invoices that predate the app, entered as totals only (see EarlierInvoicesCard).
+  let earlier = $state<EarlierInvoice[]>([]);
+  let earlierOpen = $state(false);
+  let earlierYear = $state(currentYear);
+  let earlierFocusSeq = $state<number | null>(null);
   const searchLifecycle = createHistorySearchLifecycle<InvoiceListItem>((snapshot) => {
     searchRows = snapshot.rows;
     searchState = snapshot.status;
@@ -71,14 +85,50 @@
     (invoice) => invoice.issueDate,
     resolution.range,
   ));
-  const grouped = $derived(groupHistoryRows(rangedFinalized, (invoice) => invoice.issueDate).map((group) => ({
-    year: group.year,
-    invoices: group.rows,
-    rollup: sumInvoiceHistory(group.rows),
-  })));
-  const currentYearRollup = $derived(sumInvoiceHistory(
-    rangedFinalized.filter((invoice) => invoice.issueDate.startsWith(`${currentYear}-`)),
+  const rangedEarlier = $derived(earlier.filter(
+    (invoice) => earlierInvoiceInRange(invoice, resolution.range),
   ));
+  // Each year lists its earlier invoices first (they have the lowest numbers), then in-app invoices.
+  const grouped = $derived.by(() => {
+    const years = new Map<number, { invoices: InvoiceListItem[]; earlier: EarlierInvoice[] }>();
+    const bucket = (year: number) => {
+      let entry = years.get(year);
+      if (!entry) {
+        entry = { invoices: [], earlier: [] };
+        years.set(year, entry);
+      }
+      return entry;
+    };
+    for (const group of groupHistoryRows(rangedFinalized, (invoice) => invoice.issueDate)) {
+      bucket(group.year).invoices = group.rows;
+    }
+    for (const invoice of rangedEarlier) bucket(invoice.year).earlier.push(invoice);
+    return [...years.entries()]
+      .sort(([left], [right]) => right - left)
+      .map(([year, rows]) => ({
+        year,
+        invoices: rows.invoices,
+        earlier: rows.earlier,
+        rollup: sumInvoiceHistory([...rows.earlier, ...rows.invoices]),
+      }));
+  });
+  const currentYearRollup = $derived(sumInvoiceHistory([
+    ...rangedEarlier.filter((invoice) => invoice.year === currentYear),
+    ...rangedFinalized.filter((invoice) => invoice.issueDate.startsWith(`${currentYear}-`)),
+  ]));
+  const searchedEarlier = $derived.by(() => {
+    const value = query.trim().toLowerCase();
+    if (!value) return [];
+    return rangedEarlier.filter(
+      (invoice) => earlierInvoiceNumber(invoice).includes(value) || invoice.issueDate.includes(value),
+    );
+  });
+  const earlierYearOptions = $derived([...new Set([
+    ...Array.from({ length: 7 }, (_, index) => currentYear - index),
+    ...earlier.map((invoice) => invoice.year),
+    ...finalized.map((invoice) => Number(invoice.issueDate.slice(0, 4))).filter((year) => year > 0),
+    earlierYear,
+  ])].sort((left, right) => right - left));
   const rangedSearchRows = $derived(filterHistoryRows(
     searchRows,
     (invoice) => invoice.issueDate,
@@ -86,7 +136,7 @@
   ));
   const searchParts = $derived(partitionHistoryRows(rangedSearchRows));
   const visibleCancelled = $derived(searching ? searchParts.void : rangedCancelled);
-  const hasSourceRecords = $derived(finalized.length > 0 || cancelled.length > 0);
+  const hasSourceRecords = $derived(finalized.length > 0 || cancelled.length > 0 || earlier.length > 0);
 
   function isYearOpen(year: number): boolean {
     return openYears[year] ?? true;
@@ -98,15 +148,20 @@
 
   async function loadAll(): Promise<void> {
     const db = await getDb();
-    const [nextFinalized, nextCancelled] = await Promise.all([
+    const [nextFinalized, nextCancelled, nextEarlier] = await Promise.all([
       listFinalizedInvoices(db),
       listVoided(db),
+      listEarlierInvoices(db),
     ]);
     finalized = nextFinalized;
     cancelled = nextCancelled;
+    earlier = nextEarlier;
     const nextOpenYears: Record<number, boolean> = {};
     for (const group of groupHistoryRows(nextFinalized, (invoice) => invoice.issueDate)) {
       nextOpenYears[group.year] = openYears[group.year] ?? true;
+    }
+    for (const invoice of nextEarlier) {
+      nextOpenYears[invoice.year] = openYears[invoice.year] ?? true;
     }
     openYears = nextOpenYears;
   }
@@ -125,7 +180,24 @@
 
   onMount(() => {
     void loadPage();
+    // Other pages link here with ?earlier=YEAR to open that year's earlier invoices.
+    const requestedYear = Number($page.url.searchParams.get('earlier'));
+    if (Number.isInteger(requestedYear) && requestedYear >= 1000 && requestedYear <= 9999) {
+      void openEarlier(requestedYear);
+    }
   });
+
+  async function openEarlier(year: number, seq: number | null = null): Promise<void> {
+    earlierYear = year;
+    earlierFocusSeq = seq;
+    earlierOpen = true;
+    await tick();
+    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('earlier-invoices')?.scrollIntoView({
+      behavior: reduceMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  }
 
   async function executeSearch(value: string): Promise<void> {
     await searchLifecycle.run(async () => searchInvoices(await getDb(), value));
@@ -207,11 +279,21 @@
     fileName: string,
   ): Promise<void> {
     const db = await getDb();
-    const [rollup, breakdown, settings] = await Promise.all([
+    const [inApp, breakdown, settings, everyEarlier] = await Promise.all([
       rangeRollup(db, range),
       rangeClientBreakdown(db, range),
       loadSettings(),
+      listEarlierInvoices(db),
     ]);
+    // Earlier invoices count toward the same totals; they have no rows, so no client.
+    const earlierTotals = sumEarlierInvoices(
+      everyEarlier.filter((invoice) => earlierInvoiceInRange(invoice, range)),
+    );
+    const rollup = {
+      count: inApp.count + earlierTotals.count,
+      totalBilledCents: inApp.totalBilledCents + earlierTotals.totalCents,
+      totalTaxCents: inApp.totalTaxCents + earlierTotals.taxCents,
+    };
     if (rollup.count === 0) throw new Error('No finalized invoices exist in that date range.');
     showSaveToast(await saveSummaryPdf({
       rangeLabel,
@@ -219,6 +301,7 @@
       businessName: settings.inspectorName || 'My business',
       rollup,
       breakdown,
+      earlier: { count: earlierTotals.count, subtotalCents: earlierTotals.subtotalCents },
     }, fileName));
   }
 
@@ -252,13 +335,22 @@
     <h1>Invoice History</h1>
     <p>Finalized invoices, kept separately from expense reports.</p>
   </div>
-  {#if visibleCancelled.length > 0}
-    <button
-      class="history-cancelled-shortcut"
-      onclick={showCancelled}
-      aria-controls="cancelled-invoices"
-    >Cancelled invoices ({visibleCancelled.length})</button>
-  {/if}
+  <div class="history-head-actions">
+    {#if loadState === 'ready' && !earlierOpen}
+      <button
+        class="history-export"
+        title="Add invoices you made before you started using this app"
+        onclick={() => openEarlier(earlierYear)}
+      >Earlier invoices</button>
+    {/if}
+    {#if visibleCancelled.length > 0}
+      <button
+        class="history-cancelled-shortcut"
+        onclick={showCancelled}
+        aria-controls="cancelled-invoices"
+      >Cancelled invoices ({visibleCancelled.length})</button>
+    {/if}
+  </div>
 </div>
 
 {#if actionError}
@@ -266,6 +358,18 @@
 {/if}
 {#if searchError}
   <p class="history-error" role="alert">Search failed: {searchError}</p>
+{/if}
+
+{#if earlierOpen && loadState === 'ready'}
+  <div id="earlier-invoices">
+    <EarlierInvoicesCard
+      bind:year={earlierYear}
+      yearOptions={earlierYearOptions}
+      focusSeq={earlierFocusSeq}
+      onSaved={loadAll}
+      onClose={() => { earlierOpen = false; earlierFocusSeq = null; }}
+    />
+  </div>
 {/if}
 
 {#snippet invoiceRow(invoice: InvoiceListItem, allowRestore = false)}
@@ -298,6 +402,20 @@
   </li>
 {/snippet}
 
+{#snippet earlierRow(invoice: EarlierInvoice)}
+  <li class="history-row">
+    <span class="history-number history-number-static">#{earlierInvoiceNumber(invoice)}</span>
+    <span class="history-date">
+      {invoice.issueDate || 'No date'}
+      <span class="history-pill">Earlier · totals only</span>
+    </span>
+    <span class="history-amount tnum">{formatDollars(invoice.totalCents)}</span>
+    <span class="history-actions">
+      <button onclick={() => openEarlier(invoice.year, invoice.seq)}>Edit</button>
+    </span>
+  </li>
+{/snippet}
+
 {#if loadState === 'loading'}
   <p class="history-status" role="status">Loading invoice history…</p>
 {:else if loadState === 'error'}
@@ -309,6 +427,10 @@
   <div class="history-empty">
     <p>No invoices yet.</p>
     <BigButton onclick={() => goto('/')}>Make your first invoice</BigButton>
+    {#if !earlierOpen}
+      <p>Already invoiced this year before using the app? Add those as earlier invoices so your year-end totals are complete.</p>
+      <BigButton variant="secondary" onclick={() => openEarlier(earlierYear)}>Add earlier invoices</BigButton>
+    {/if}
   </div>
 {:else}
   {#if currentYearRollup.count > 0}
@@ -345,8 +467,11 @@
     {#if searchState === 'loading'}
       <p class="history-status" role="status">Searching…</p>
     {:else if searchState === 'ready'}
-      {#if searchParts.finalized.length > 0}
+      {#if searchParts.finalized.length > 0 || searchedEarlier.length > 0}
         <ul class="history-list">
+          {#each searchedEarlier as invoice (invoice.id)}
+            {@render earlierRow(invoice)}
+          {/each}
           {#each searchParts.finalized as invoice (invoice.id)}
             {@render invoiceRow(invoice)}
           {/each}
@@ -386,6 +511,9 @@
         </div>
         {#if isYearOpen(group.year)}
           <ul class="history-list" id={`invoice-year-${group.year}`}>
+            {#each group.earlier as invoice (invoice.id)}
+              {@render earlierRow(invoice)}
+            {/each}
             {#each group.invoices as invoice (invoice.id)}
               {@render invoiceRow(invoice)}
             {/each}

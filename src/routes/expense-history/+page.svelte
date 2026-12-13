@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { goto } from '$app/navigation';
   import BigButton from '$lib/components/BigButton.svelte';
   import HistoryRangeControls from '$lib/components/HistoryRangeControls.svelte';
+  import ReportPaper from '$lib/components/ReportPaper.svelte';
   import { getDb } from '$lib/db';
   import {
     duplicateExpenseReport,
@@ -13,10 +14,12 @@
     restoreExpenseReport,
     searchExpenses,
   } from '$lib/db/expense-repo';
-  import type { ExpenseListItem } from '$lib/expense/types';
+  import { buildExpenseBreakdown, type ExpenseBreakdownLevel } from '$lib/expense/breakdown';
+  import type { ExpenseListItem, ExpenseSummaryData } from '$lib/expense/types';
   import {
     calendarYearRange,
     createHistorySearchLifecycle,
+    createLatestRequestGate,
     filterHistoryRows,
     groupHistoryRows,
     historyRangeLabel,
@@ -26,10 +29,14 @@
     type ClosedDateRange,
   } from '$lib/history/history';
   import { formatDollars } from '$lib/money';
+  import { expenseSummaryReport } from '$lib/pdf/expenseSummaryDoc';
   import { saveExpensePdf, saveExpenseSummaryPdf } from '$lib/pdf/generate';
   import { loadSettings } from '$lib/stores/settings';
   import { showSaveToast } from '$lib/stores/toast';
   import { defaultInvoicePeriod, toIsoDate } from '$lib/ui/date';
+  import { errorMessage } from '$lib/ui/errorMessage';
+  import { clearPrintRoot, printElement } from '$lib/ui/printReport';
+  import { formatIsoDate } from '$lib/validation';
   import '$lib/styles/history.css';
 
   type LoadState = 'loading' | 'ready' | 'error';
@@ -51,6 +58,19 @@
   let rangeEnd = $state('');
   let busyAction = $state('');
   let actionError = $state('');
+  // Breakdown of the selected range: Vehicle vs General/Admin, then by type.
+  const LEVELS: ReadonlyArray<{ key: ExpenseBreakdownLevel; label: string }> = [
+    { key: 'sections', label: 'Sections' },
+    { key: 'types', label: 'Types' },
+    { key: 'items', label: 'Every expense' },
+  ];
+  let level = $state<ExpenseBreakdownLevel>('types');
+  let rangeSummary = $state<ExpenseSummaryData | null>(null);
+  let summaryError = $state('');
+  let summaryRevision = $state(0);
+  let businessName = $state('My business');
+  let summaryPaper = $state<HTMLElement>();
+  const summaryRequests = createLatestRequestGate();
   const currentYear = new Date().getFullYear();
   const searchLifecycle = createHistorySearchLifecycle<ExpenseListItem>((snapshot) => {
     searchRows = snapshot.rows;
@@ -86,6 +106,19 @@
   const searchParts = $derived(partitionHistoryRows(rangedSearchRows));
   const visibleCancelled = $derived(searching ? searchParts.void : rangedCancelled);
   const hasSourceRecords = $derived(finalized.length > 0 || cancelled.length > 0);
+  const breakdown = $derived(rangeSummary
+    ? buildExpenseBreakdown(rangeSummary.items, { untyped: 'No type yet' })
+    : null);
+  const summaryDoc = $derived(rangeSummary && resolution.kind !== 'invalid'
+    ? expenseSummaryReport({
+        rangeLabel: historyRangeLabel(resolution.range),
+        preparedOn: toIsoDate(new Date()),
+        businessName,
+        reports: rangeSummary.reports,
+        items: rangeSummary.items,
+        level,
+      })
+    : null);
 
   function isYearOpen(year: number): boolean {
     return openYears[year] ?? true;
@@ -103,6 +136,7 @@
     ]);
     finalized = nextFinalized;
     cancelled = nextCancelled;
+    summaryRevision += 1;
     const nextOpenYears: Record<number, boolean> = {};
     for (const group of groupHistoryRows(nextFinalized, (report) => report.reportDate)) {
       nextOpenYears[group.year] = openYears[group.year] ?? true;
@@ -124,7 +158,40 @@
 
   onMount(() => {
     void loadPage();
+    void loadSettings().then((settings) => { businessName = settings.inspectorName || 'My business'; });
   });
+
+  onDestroy(() => { if (typeof document !== 'undefined') clearPrintRoot(); });
+
+  // Re-read the breakdown whenever the range changes or the report list is reloaded.
+  $effect(() => {
+    const current = resolution;
+    void summaryRevision;
+    if (loadState !== 'ready' || current.kind === 'invalid') return;
+    const requestId = summaryRequests.begin();
+    getDb()
+      .then((db) => expenseSummaryForRange(db, current.range))
+      .then((summary) => {
+        if (!summaryRequests.isCurrent(requestId)) return;
+        rangeSummary = summary;
+        summaryError = '';
+      })
+      .catch((error: unknown) => {
+        if (!summaryRequests.isCurrent(requestId)) return;
+        rangeSummary = null;
+        summaryError = errorMessage(error);
+      });
+  });
+
+  async function printSummary(): Promise<void> {
+    actionError = '';
+    if (!summaryPaper) return;
+    try {
+      await printElement(summaryPaper);
+    } catch (error) {
+      actionError = `Couldn't open the print window: ${errorMessage(error)}`;
+    }
+  }
 
   async function executeSearch(value: string): Promise<void> {
     await searchLifecycle.run(async () => searchExpenses(await getDb(), value));
@@ -224,6 +291,7 @@
       businessName: settings.inspectorName || 'My business',
       reports: summary.reports,
       items: summary.items,
+      level,
     }, fileName));
   }
 
@@ -344,6 +412,76 @@
     onExport={exportRange}
   />
 
+  {#if summaryError}
+    <p class="history-error" role="alert">Could not load the expense breakdown: {summaryError}</p>
+  {:else if !searching && breakdown && resolution.kind !== 'invalid' && breakdown.itemCount > 0}
+    <section class="history-breakdown" aria-labelledby="expense-breakdown-title">
+      <header class="history-breakdown-head">
+        <h2 id="expense-breakdown-title">Breakdown · {historyRangeLabel(resolution.range)}</h2>
+        <div class="history-presets" role="group" aria-label="Level of detail">
+          {#each LEVELS as option (option.key)}
+            <button type="button" aria-pressed={level === option.key} onclick={() => (level = option.key)}>
+              {option.label}
+            </button>
+          {/each}
+        </div>
+      </header>
+      {#if breakdown.untypedCount > 0}
+        <p class="history-breakdown-warn">
+          <span>
+            {breakdown.untypedCount} {breakdown.untypedCount === 1 ? 'expense has' : 'expenses have'} no type yet.
+          </span>
+          <a href="/expense-types/assign">Give {breakdown.untypedCount === 1 ? 'it' : 'them'} a type</a>
+        </p>
+      {/if}
+      <table class="history-breakdown-table tnum">
+        <tbody>
+          {#each breakdown.sections as section (section.key)}
+            <tr class="section">
+              <th scope="row">
+                {section.label}
+                <span class="count">· {section.itemCount} {section.itemCount === 1 ? 'expense' : 'expenses'}</span>
+              </th>
+              <td>{formatDollars(section.totalCents)}</td>
+            </tr>
+            {#if level !== 'sections'}
+              {#each section.groups as group (group.typeId ?? 'none')}
+                {#if section.key !== 'unsorted'}
+                  <tr class="type" class:heads-items={level === 'items'}>
+                    <th scope="row">
+                      <span class:untyped={group.untyped}>{group.label}</span>
+                      <span class="count">· {group.items.length}</span>
+                    </th>
+                    <td>{formatDollars(group.totalCents)}</td>
+                  </tr>
+                {/if}
+                {#if level === 'items'}
+                  {#each group.items as item (item.itemId)}
+                    <tr class="item">
+                      <th scope="row">
+                        {item.date ? formatIsoDate(item.date) : 'No date'} · {item.description}
+                        <span class="count">· report #{item.reportNumber}</span>
+                      </th>
+                      <td>{formatDollars(item.amountCents)}</td>
+                    </tr>
+                  {/each}
+                {/if}
+              {/each}
+            {/if}
+          {/each}
+          <tr class="grand">
+            <th scope="row">Total expenses</th>
+            <td>{formatDollars(breakdown.totalCents)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <footer class="history-breakdown-foot">
+        <span>The summary PDF and the printout show this same level of detail.</span>
+        <button type="button" class="history-export" disabled={!summaryDoc} onclick={printSummary}>Print</button>
+      </footer>
+    </section>
+  {/if}
+
   {#if searching}
     {#if searchState === 'loading'}
       <p class="history-status" role="status">Searching…</p>
@@ -428,4 +566,9 @@
       {/if}
     </section>
   {/if}
+{/if}
+
+{#if summaryDoc}
+  <!-- Off-screen source for Print: the same report the summary PDF is built from. -->
+  <div hidden><ReportPaper doc={summaryDoc} bind:element={summaryPaper} /></div>
 {/if}

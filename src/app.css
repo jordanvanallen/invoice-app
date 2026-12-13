@@ -65,3 +65,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   button, a, input, .card { transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease; }
 }
+
+/* Printing a report (see ui/printReport.ts): only the copy under <body> reaches
+   paper. It stays out of sight on screen. */
+.print-root { display: none; }
+@page { size: letter; margin: 0.6in; }
+@media print {
+  html, body.has-print-root { height: auto; background: #fff; }
+  body.has-print-root > :not(.print-root) { display: none !important; }
+  body.has-print-root > .print-root { display: block; }
+}

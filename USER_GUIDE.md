@@ -65,7 +65,8 @@ On the **left** is the menu, grouped into sections:
 | **Invoices** | **New Invoice**, **History** | Create the invoice you’re working on now; see, reprint, or duplicate past invoices and get tax summaries |
 | **Expenses** | **New Expense Report**, **History** | Create the expense report you’re working on now; see, reprint, duplicate, cancel, or restore expense reports |
 | **Car Mileage** | **New Mileage Report**, **History** | Record trips and odometer readings; see, reprint, cancel, or restore mileage reports |
-| **Lists** | **Clients**, **Locations**, **Approvers** | Manage the names you pick from on invoices (add, rename, hide) |
+| **Reports** | **Year‑End Report** | One document for your accountant with every invoice and every expense for a year |
+| **Lists** | **Clients**, **Locations**, **Approvers**, **Expense Types** | Manage the names you pick from on invoices and the types you pick from on expense rows (add, rename, hide) |
 | **Settings** | **General**, **Backups** | Your details, prices, theme, text size, PDF folder, and updates; backup folder, **Back up now**, and restoring a backup |
 
 In this guide, **Expenses → History** means the **History** item in the **Expenses** section. The menu stays in place while you scroll (if it is taller than your window, the menu scrolls by itself). Your name and the last backup time show at the bottom of the menu.
@@ -134,8 +135,10 @@ Once locked, the invoice becomes a permanent record. You can always reprint it f
 
 1. Open **Expenses → New Expense Report**. The latest unfinished report opens automatically and autosaves as you work.
 2. Check the **report number**, **report date**, and **reporting period** at the top.
-3. The report has two sections, like an invoice: **Vehicle expenses** and **General/Admin expenses**. Click **+ Add a vehicle expense** or **+ Add a general/admin expense** to add a row to that section, then fill in its **Date**, **Description**, and **Amount**. Use the **✕** to remove a row. If you remove one by accident, choose **Undo**.
-4. Put a row in the wrong section? Click its arrow button (**↓** in Vehicle expenses, **↑** in General/Admin expenses) to move it to the other section. Everything you typed moves with it.
+3. The report has two sections, like an invoice: **Vehicle expenses** and **General/Admin expenses**. Click **+ Add a vehicle expense** or **+ Add a general/admin expense** to add a row to that section, then fill in its **Date**, **Type**, **Description**, and **Amount**. Use the **✕** to remove a row. If you remove one by accident, choose **Undo**.
+   - **Type** says what kind of expense it is, such as **Fuel**, **Tires**, or **Office supplies**. Start typing to search the list, then pick one. If the type you need is not there, type its name and choose **+ Add … as new expense type**. Each section has its own list of types.
+   - A type is optional. An expense without one still counts in every total; summaries list it under **Other**.
+4. Put a row in the wrong section? Click its arrow button (**↓** in Vehicle expenses, **↑** in General/Admin expenses) to move it to the other section. Everything you typed moves with it, except the type, because types belong to one section. Pick a type from the new section.
 5. Each section shows its own **subtotal**, and the report **total** is the two subtotals added together. A report needs at least one expense, but either section may be left empty.
 6. Rows stay still while you type. Click **Sort rows by date, then description** to arrange each section from oldest to newest; rows from the same day are ordered by description. Opening **Preview** also sorts the editor first, so closing Preview returns to the same order you reviewed.
 7. Click **Lock & Save** when every row is complete. The app sorts each section by date, then description, creates a PDF showing both sections with their subtotals and the total, files it in that year’s folder (for example `2026-expenses`), and backs up your data.
@@ -145,6 +148,29 @@ Locked expense reports cannot be edited. Open **Expenses → History** to view o
 Expense reports locked before sections were added keep their original single list of rows, so viewing or saving their PDF again shows them exactly as they were saved. Rows in a report that was still unfinished at that time start in **General/Admin expenses**; move any vehicle costs with the arrow button. Duplicating an older report also places its rows in **General/Admin expenses**, where you can move vehicle costs before locking the new report.
 
 The app keeps one unfinished expense report at a time so work cannot get hidden. Finish it before duplicating a saved report.
+
+### Expense types
+
+Open **Lists → Expense Types** to manage the types offered on expense rows. There is one list for **Vehicle expenses** and one for **General/Admin expenses**, and the app starts you off with common ones (Fuel, Tires, Insurance, Office supplies, Phone & internet, and so on).
+
+- **Add** a type with the box at the top of its section.
+- **Rename** a type by clicking its name. Every expense that uses it follows the new name in summaries.
+- **Deactivate** a type to hide it from new rows without losing it.
+- **Delete** removes a type that no locked report uses. A type that is in use is deactivated instead.
+
+**Expenses on reports you locked before types existed** have no type. To sort them, open **Lists → Expense Types** and click **Give their expenses a type** (Expense History and the Year‑End Report link to the same page when any expense has no type). Pick a type for each expense; it is saved as soon as you choose. This only changes how summaries group the expense. The locked report, and its PDF, stay exactly as they were saved.
+
+For a report locked before the Vehicle and General/Admin sections existed, the type you choose also decides which section the expense is counted in. Until then, summaries show it under **Older expenses, not sorted yet**.
+
+### Expense breakdown and summary
+
+**Expenses → History** has a **Breakdown** box for the dates you have selected (all time, a year, a quarter, or any From / To range). It shows **Vehicle expenses** and **General/Admin expenses** separately, and you choose how much detail to see:
+
+- **Sections**: the two section totals and the grand total.
+- **Types**: each type under its section, for example Fuel and Tires under Vehicle expenses.
+- **Every expense**: each expense with its date, description, and report number, grouped under its type.
+
+**Export expense summary** (and each year’s **Export … summary**) saves a PDF at the level of detail you have chosen, and **Print** in the Breakdown box prints the same thing.
 
 ### Create a car mileage report
 
@@ -173,6 +199,33 @@ Open **Invoices → History** to see every finalized invoice, grouped by year.
 - **Duplicate:** click **Duplicate** to start a new invoice pre‑filled from an old one. Change the VIN and inspection # on its completed rows before locking it, since each can be billed only once.
 - **Tax summary for a year:** each year has **Export tax summary**.
 - **Tax summary for a date range:** use the **From / To** date boxes at the top and click **Export** — handy for quarterly or custom periods.
+
+### Earlier invoices (from before you used the app)
+
+If you started using the app part‑way through a year, you can add the invoices you had already made that year so your yearly totals are complete. Each one is recorded as **totals only**: its number, an optional date, and its amount before tax. The app works out the HST and the total.
+
+1. Open **Invoices → History** and click **Earlier invoices**.
+2. Choose the **Year**. The app lists every number that comes before your first invoice made in the app. For example, if your first invoice in the app is `#10‑2026`, it lists `#1` to `#9`.
+3. Type each invoice’s **amount before tax**. Add its **date** if you want it counted in quarterly or other part‑year date ranges; without a date it counts toward its year only.
+4. Click **Save earlier invoices**. Leave a row blank if you do not have that invoice yet; **Still to enter** shows which numbers are missing.
+
+The HST on an earlier invoice is worked out when you save its amount and then kept. If you later change your HST rate or registration in Settings, the Earlier invoices box tells you and offers **Recalculate HST for every row**.
+
+Earlier invoices appear in History with an **Earlier · totals only** label and count in the year’s totals, the tax summary, and the Year‑End Report. Click **Edit** on one to change it. They have no PDF and no client detail, because the original invoice was made outside the app.
+
+Earlier invoices can only use numbers below your first invoice made in the app, and invoices you make in the app are always numbered after them. If you have not made any invoice in the app for that year yet, add as many earlier invoices as you need with **+ Add another invoice number**; your next invoice will continue from there.
+
+### Year‑End Report
+
+Open **Reports → Year‑End Report** for one document to send to your accountant. Pick the **Year**, then:
+
+- **Summary only** gives a single page: invoices issued, income before tax, HST collected, total billed, expenses by section and type, and income less expenses.
+- **Full detail** adds a list of **every invoice**, **income by client**, **every expense** grouped by section and type (with its date, description, and report number), and the **kilometres** from your mileage reports. Tick or untick each part to include just what your accountant wants.
+- **Download PDF** saves it in a `year-end-reports` folder inside your PDF folder. **Print** prints the same pages you see on screen.
+
+The report counts finalized invoices by their invoice date and finalized expense and mileage reports by their report date. Cancelled invoices and reports are left out. If some invoice numbers before your first in‑app invoice are not recorded, the report says so and offers a button to add them as earlier invoices.
+
+**Income less expenses** is a plain subtraction. It is not your taxable income: your accountant may adjust it, for example for personal use of your vehicle or equipment written off over several years.
 
 ---
 
