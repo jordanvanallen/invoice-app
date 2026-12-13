@@ -114,6 +114,22 @@ describe('a first in-app number too high to list every number before it', () => 
     expect(rows.map((row) => row.amountText)).toEqual(['', '', '10.00', '']);
   });
 
+  test('a skipped number stays on the list however many numbers have been saved after it', () => {
+    const many = Array.from({ length: 600 }, (_, index) => index + 1)
+      .filter((seq) => seq !== 2)
+      .map((seq) => saved(seq, 1000));
+    for (const firstInApp of [null, first]) {
+      const rows = earlierGridRows(firstInApp, many);
+      expect(rows).toHaveLength(601); // 599 saved, #2 blank, and the next number
+      expect(rows[1]).toEqual({ seq: 2, issueDate: '', amountText: '' });
+      expect(rows.at(-1)?.seq).toBe(601);
+    }
+  });
+
+  test('a numbering scheme with a huge first number lists only what was saved and the next', () => {
+    expect(earlierGridRows(null, [saved(2_026_001, 1000)]).map((row) => row.seq)).toEqual([2_026_001, 2_026_002]);
+  });
+
   test('rows can be added up to the number before the first in-app invoice, and no further', () => {
     expect(canAddEarlierGridRow(first, earlierGridRows(first, []))).toBe(true);
     expect(canAddEarlierGridRow(first, [{ seq: first - 1, issueDate: '', amountText: '' }])).toBe(false);

@@ -55,7 +55,9 @@ async function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): P
     // A browser preview of the app: use the browser's download.
     try {
       await (pdfMake.createPdf(doc as TDocumentDefinitions) as any).download(fileName);
-    } catch { /* ignore */ }
+    } catch (error) {
+      return { fileName, path: null, fellBack: true, problem: errorMessage(error), failed: true };
+    }
     return { fileName, path: null, fellBack: true };
   }
 
@@ -66,7 +68,11 @@ async function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): P
   const writeUnder = async (base: string): Promise<string> => {
     const dir = subFolder ? await join(base, subFolder) : base;
     if (subFolder) {
-      try { await mkdir(dir, { recursive: true }); } catch { /* already exists */ }
+      // Only the subfolder itself, never the folders above it: if the chosen
+      // folder has been moved or renamed it must not be quietly recreated,
+      // leaving PDFs where nobody will look. The write below then fails and
+      // the file goes to Downloads with a message instead.
+      try { await mkdir(dir); } catch { /* already exists, or `base` is gone */ }
     }
     const path = await join(dir, fileName);
     await writeFile(path, bytes);

@@ -1,9 +1,9 @@
 import {
   earlierInvoiceAmounts,
-  EARLIER_LIST_MAX,
   earlierInvoiceLimit,
   earlierNumbersAreListed,
   earlierInvoiceProblems,
+  missingEarlierNumbers,
   type EarlierInvoice,
   type EarlierInvoiceEntry,
   type EarlierInvoiceProblem,
@@ -20,11 +20,12 @@ export interface EarlierGridRow {
 }
 
 /**
- * The grid for one year. When the app already has an issued invoice for the
- * year, the rows are exactly the numbers before it (1 to first − 1), filled
- * from what is saved. Otherwise, or when that would be too many numbers to
- * list, it shows every number up to the highest one saved plus one blank row
- * for the next number.
+ * The grid for one year: every saved earlier invoice, plus a blank row for
+ * each number still to enter (see `missingEarlierNumbers`). When the app has an
+ * issued invoice for the year and its earlier numbers can be listed, that is
+ * exactly the numbers before it (1 to first − 1). Otherwise it is the numbers
+ * skipped so far, so a skipped one can always be filled in, and one more blank
+ * row for the next number.
  */
 export function earlierGridRows(
   firstTrackedSeq: number | null,
@@ -33,16 +34,10 @@ export function earlierGridRows(
   const bySeq = new Map(saved.map((invoice) => [invoice.seq, invoice]));
   const limit = earlierInvoiceLimit(firstTrackedSeq);
   const seqs = new Set(saved.map((invoice) => invoice.seq));
-  if (limit !== null && earlierNumbersAreListed(firstTrackedSeq)) {
-    for (let seq = 1; seq <= limit; seq += 1) seqs.add(seq);
-  } else {
-    // Every number up to the highest one saved, so a number that was skipped
-    // can still be filled in, then one blank row for the next number.
-    const top = Math.max(0, ...seqs);
-    if (top <= EARLIER_LIST_MAX) {
-      for (let seq = 1; seq <= top; seq += 1) seqs.add(seq);
-    }
-    if (limit === null || top + 1 <= limit) seqs.add(top + 1);
+  for (const seq of missingEarlierNumbers(firstTrackedSeq, [...seqs])) seqs.add(seq);
+  if (!earlierNumbersAreListed(firstTrackedSeq)) {
+    const next = Math.max(0, ...seqs) + 1;
+    if (limit === null || next <= limit) seqs.add(next);
   }
   return [...seqs].sort((a, b) => a - b).map((seq) => {
     const invoice = bySeq.get(seq);

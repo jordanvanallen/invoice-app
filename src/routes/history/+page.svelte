@@ -436,7 +436,7 @@
 {:else}
   {#if currentYearRollup.count > 0}
     <div class="history-current-summary">
-      <strong>{currentYear} so far</strong>
+      <strong>In {currentYear}</strong>
       <span><b>{currentYearRollup.count}</b> {currentYearRollup.count === 1 ? 'invoice' : 'invoices'}</span>
       <span class="tnum"><b>{formatDollars(currentYearRollup.totalBilledCents)}</b> billed</span>
       <span class="tnum"><b>{formatDollars(currentYearRollup.totalTaxCents)}</b> HST</span>

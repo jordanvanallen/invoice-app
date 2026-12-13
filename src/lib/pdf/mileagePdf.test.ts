@@ -119,7 +119,8 @@ describe('saveMileagePdf', () => {
       path: '/home/me/Downloads/2026-mileage/Mileage-Report-3-2026.pdf',
       fellBack: false,
     });
-    expect(fsCalls.mkdir).toEqual([['/home/me/Downloads/2026-mileage', { recursive: true }]]);
+    // Only the report folder itself is created, never the folders above it.
+    expect(fsCalls.mkdir).toEqual([['/home/me/Downloads/2026-mileage', undefined]]);
     expect(fsCalls.writes).toHaveLength(1);
     const { bytes } = fsCalls.writes[0];
     expect(String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3])).toBe('%PDF');

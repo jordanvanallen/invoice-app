@@ -290,6 +290,8 @@
     rangeLabel: string,
     fileName: string,
   ): Promise<void> {
+    // As chosen when Export was clicked, not as it may be once the figures have been read.
+    const chosenLevel = level;
     const [summary, settings] = await Promise.all([
       expenseSummaryForRange(await getDb(), range),
       loadSettings(),
@@ -303,7 +305,7 @@
       businessName: settings.inspectorName || 'My business',
       reports: summary.reports,
       items: summary.items,
-      level,
+      level: chosenLevel,
     }, fileName));
   }
 
@@ -398,7 +400,7 @@
 {:else}
   {#if currentYearRollup.count > 0}
     <div class="history-current-summary">
-      <strong>{currentYear} so far</strong>
+      <strong>In {currentYear}</strong>
       <span><b>{currentYearRollup.count}</b> {currentYearRollup.count === 1 ? 'report' : 'reports'}</span>
       <span class="tnum"><b>{formatDollars(currentYearRollup.totalCents)}</b> total expenses</span>
     </div>

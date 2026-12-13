@@ -109,19 +109,27 @@ export function earlierInvoiceProblems(
 }
 
 /**
- * Numbers below the first in-app invoice that have no earlier invoice yet. Empty
- * when the app has no invoice for the year, because nothing bounds the list,
- * and when the first in-app number is too high for the gap to be listed.
+ * Invoice numbers that should have an earlier invoice and do not yet.
+ *
+ * When the year's first in-app invoice is known and close enough for its
+ * earlier numbers to be listed, that is every number below it. Otherwise
+ * nothing says where the earlier invoices stop, so it is only the numbers
+ * skipped below the highest one entered. Empty when there would be more than
+ * EARLIER_LIST_MAX of them: a gap that size is a numbering scheme (2026001),
+ * not hundreds of forgotten invoices.
  */
 export function missingEarlierNumbers(
   firstTrackedSeq: number | null,
   enteredSeqs: readonly number[],
 ): number[] {
   const limit = earlierInvoiceLimit(firstTrackedSeq);
-  if (limit === null || !earlierNumbersAreListed(firstTrackedSeq)) return [];
-  const entered = new Set(enteredSeqs);
+  const entered = new Set(enteredSeqs.filter((seq) => Number.isInteger(seq) && seq > 0));
+  const top = limit !== null && earlierNumbersAreListed(firstTrackedSeq) ? limit : Math.max(0, ...entered);
+  let enteredBelowTop = 0;
+  for (const seq of entered) if (seq <= top) enteredBelowTop += 1;
+  if (top - enteredBelowTop > EARLIER_LIST_MAX) return [];
   const missing: number[] = [];
-  for (let seq = 1; seq <= limit; seq += 1) {
+  for (let seq = 1; seq <= top; seq += 1) {
     if (!entered.has(seq)) missing.push(seq);
   }
   return missing;

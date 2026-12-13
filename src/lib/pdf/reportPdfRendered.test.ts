@@ -1,0 +1,79 @@
+import { describe, expect, test } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expenseSummaryPdfBytes } from './generate';
+
+/**
+ * What a reader of the finished PDF sees, by way of poppler's `pdftotext`.
+ * These run wherever that tool is installed (not on the Windows release
+ * runner): the failures they guard against are in pdfmake's layout, which only
+ * shows in the rendered file.
+ */
+function pdftotextAvailable(): boolean {
+  try {
+    execFileSync('pdftotext', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function renderedExpenseSummary(description: string, mode: '-layout' | '-raw' = '-layout'): Promise<string> {
+  const bytes = await expenseSummaryPdfBytes({
+    rangeLabel: 'All time',
+    preparedOn: '2026-12-01',
+    businessName: 'Review fixture',
+    level: 'items',
+    reports: [{ id: 1, reportNumber: '7-2026', reportDate: '2026-06-01', totalCents: 37123, status: 'finalized' }],
+    items: [{
+      reportId: 1, reportNumber: '7-2026', reportDate: '2026-06-01', itemId: 1, itemDate: '2026-06-01', position: 0,
+      category: 'vehicle', section: 'vehicle', sectionLocked: true, typeId: 1, typeName: 'Fuel',
+      description, amountCents: 37123,
+    }],
+  } as never);
+  const dir = mkdtempSync(join(tmpdir(), 'invoice-report-pdf-'));
+  try {
+    const file = join(dir, 'report.pdf');
+    writeFileSync(file, bytes);
+    return execFileSync('pdftotext', [mode, file, '-'], { encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The line of the detail table that carries the expense's own amount and report number. */
+function detailLine(text: string): string | undefined {
+  return text.split('\n').find((line) => line.includes('7-2026') && line.includes('$371.23'));
+}
+
+describe.skipIf(!pdftotextAvailable())('an expense in the finished PDF', () => {
+  test('an ordinary one shows its description, report number and amount', async () => {
+    const text = await renderedExpenseSummary('Four winter tires');
+    expect(detailLine(text)).toContain('Four winter tires');
+  });
+
+  test('a long reference with no spaces does not push the report number and amount off the page', async () => {
+    const reference = `REF${'A1B2C3D4E5'.repeat(8)}`;
+    expect(detailLine(await renderedExpenseSummary(reference))).toBeDefined();
+    // All of it is there, wrapped inside its own column (read cell by cell).
+    expect((await renderedExpenseSummary(reference, '-raw')).replace(/\s+/g, '')).toContain(reference);
+  });
+
+  test.each([
+    ['NEXT LINE characters', 'Line\u0085'.repeat(72)],
+    ['line separators', 'Inspection note\u2028'.repeat(60)],
+    // Short enough to be kept whole on a page, so only joining the lines saves it.
+    ['many short NEXT LINE lines', 'A\u0085'.repeat(140)],
+    ['many short separated lines', 'A\u2028'.repeat(140)],
+    ['ordinary new lines', 'Shop supplies and fees\n'.repeat(42)],
+    ['a very long description', 'Brake work on the front axle. '.repeat(200)],
+    ['a very long run with no spaces', 'X'.repeat(3000)],
+  ])('one with %s is still in the PDF, start to end', async (_label, body) => {
+    const text = await renderedExpenseSummary(`STARTMARK ${body} ENDMARK`);
+    expect(text).toContain('STARTMARK');
+    expect(text).toContain('ENDMARK');
+    expect(text, 'its amount beside it, not only in the totals').toMatch(/7-2026\s+\$371\.23/);
+  });
+});

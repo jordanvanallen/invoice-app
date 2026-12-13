@@ -98,8 +98,21 @@ describe('numbers still to enter', () => {
     expect(missingEarlierNumbers(1, [])).toEqual([]);
   });
 
-  test('is empty when nothing bounds the list', () => {
-    expect(missingEarlierNumbers(null, [3])).toEqual([]);
+  test('with no in-app invoice to bound the list, it is the numbers skipped below the highest entered', () => {
+    expect(missingEarlierNumbers(null, [3])).toEqual([1, 2]);
+    expect(missingEarlierNumbers(null, [1, 3, 6])).toEqual([2, 4, 5]);
+    expect(missingEarlierNumbers(null, [1, 2, 3])).toEqual([]);
+    expect(missingEarlierNumbers(null, [])).toEqual([]);
+  });
+
+  test('a first in-app number too high to list still reports the numbers skipped among those entered', () => {
+    expect(missingEarlierNumbers(2_026_001, [1, 3])).toEqual([2]);
+    // One skipped number is still reported however many have been entered around it.
+    const entered = Array.from({ length: 600 }, (_, index) => index + 1).filter((seq) => seq !== 2);
+    expect(missingEarlierNumbers(null, entered)).toEqual([2]);
+    // A gap too wide to be forgotten invoices is not listed (and never counted number by number).
+    expect(missingEarlierNumbers(null, [2_026_001])).toEqual([]);
+    expect(missingEarlierNumbers(2_030_000, [5, 2_026_001])).toEqual([]);
   });
 
   test('prints short runs singly and runs of three or more as a range', () => {

@@ -88,7 +88,9 @@ describe('earlier invoices and expense types in the history routes', () => {
 
     expect(page).toContain("buildExpenseBreakdown(rangeSummary.items, { untyped: 'No type yet' })");
     expect(page).toContain("let level = $state<ExpenseBreakdownLevel>('types');");
-    expect(page.match(/\n      level,\n/g)).toHaveLength(1);
+    // The PDF gets the level chosen when Export was clicked; the preview and printout the level on screen.
+    expect(page).toContain('    const chosenLevel = level;\n    const [summary, settings] = await Promise.all([');
+    expect(page).toContain('      level: chosenLevel,\n    }, fileName));');
     expect(page).toContain('        level,\n      })');
     expect(page).toContain('printElement(summaryPaper)');
     expect(page).toContain('href="/expense-types/assign"');

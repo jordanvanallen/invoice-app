@@ -207,7 +207,7 @@ If you started using the app part‑way through a year, you can add the invoices
 1. Open **Invoices → History** and click **Earlier invoices**.
 2. Choose the **Year**. The app lists every number that comes before the first invoice you locked in the app. For example, if your first locked invoice is `#10‑2026`, it lists `#1` to `#9`.
 3. Type each invoice’s **amount before tax**. Add its **date** if you want it counted in quarterly or other part‑year date ranges; without a date it counts only in **All time** and in ranges that cover its whole calendar year, such as **This year**.
-4. Click **Save earlier invoices**. Leave a row blank if you do not have that invoice yet; **Still to enter** shows which numbers are missing.
+4. Click **Save earlier invoices**. Leave a row blank if you do not have that invoice yet; **Still to enter** shows which numbers are missing. If you have not locked an invoice in the app yet for that year, the list grows as you go: click **+ Add another invoice number** for each one, and any number you skip stays on the list.
 
 The HST on an earlier invoice is worked out when you save its amount and then kept. If you later change your HST rate or registration in Settings, the Earlier invoices box tells you and offers **Recalculate HST for every row**.
 
@@ -294,7 +294,7 @@ And in **Settings → Backups**: where backups are saved, **Back up now**, and *
 | **“Windows protected your PC” when installing** | Click **More info → Run anyway**. Normal for new apps. |
 | **Mac says the developer cannot be verified or Apple cannot check the app** | After copying the official release to **Applications** and trying to open it, use **System Settings → Privacy & Security → Open Anyway**. See **Stage 1 → macOS**. |
 | **Mac says v0.3.2 is damaged** | Download the v0.3.3 or newer universal DMG from the official Releases page and replace the old app using **Stage 1 → macOS**. |
-| **My PDF didn’t appear** | Check the folder shown in the save message, or **Settings → General → Where PDFs are saved → Open this folder**. If your PDF folder cannot be used (for example it was moved, or is on a drive that is not connected), the app saves the PDF in **Downloads** instead and the save message says so. |
+| **My PDF didn’t appear** | Check the folder shown in the save message, or **Settings → General → Where PDFs are saved → Open this folder**. If your PDF folder cannot be used (for example it was moved, or is on a drive that is not connected), the app saves the PDF in **Downloads** instead and the save message says so. If it cannot be saved there either, the message says the PDF was not saved and why. |
 | **“Date is outside the billing period” warning** | Just informational — it won’t stop you saving or finalizing. |
 | **Lock & Save says a VIN or inspection # was already billed** | Each completed inspection can be billed once. The note names the invoice that has it; fix the row, or cancel that invoice first if it was the mistake. No‑shows never cause this. |
 | **I cancelled an invoice by accident** | **Invoices → History** → red **Cancelled invoices** button → **Restore**. |

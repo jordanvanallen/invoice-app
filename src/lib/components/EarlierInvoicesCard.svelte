@@ -56,6 +56,8 @@
   let loadedRowsJson = $state('[]');
   let taxRateBp = $state<BasisPoints>(0);
   let saving = $state(false);
+  /** Where keyboard focus goes after a save, which replaces the grid and disables the Save button. */
+  let cardHeading = $state<HTMLHeadingElement | null>(null);
   let attempted = $state(false);
   let saveError = $state('');
   /** The rows as they were when `saveError` was set; the message goes once they change. */
@@ -189,6 +191,9 @@
       const count = result.length;
       await load(year, null);
       savedNote = `Saved ${count} earlier ${count === 1 ? 'invoice' : 'invoices'} for ${year}.`;
+      // The reload replaced the grid and disabled the Save button that had focus.
+      await tick();
+      cardHeading?.focus();
       void backupNow();
       await onSaved();
     } catch (error) {
@@ -218,7 +223,7 @@
 
 <section class="earlier" aria-labelledby="earlier-invoices-title" bind:this={card}>
   <header>
-    <h2 id="earlier-invoices-title">Earlier invoices for {year}</h2>
+    <h2 id="earlier-invoices-title" tabindex="-1" bind:this={cardHeading}>Earlier invoices for {year}</h2>
     <label class="year">
       <span>Year</span>
       <select value={String(year)} disabled={dirty || saving} onchange={chooseYear}
@@ -269,7 +274,7 @@
             {staleRateCount} {staleRateCount === 1 ? 'invoice was' : 'invoices were'} saved when your Settings
             had a different HST rate, and {staleRateCount === 1 ? 'keeps' : 'keep'} the HST worked out then.
           </span>
-          <button type="button" class="plain" onclick={() => (retax = true)}>Recalculate HST for every row</button>
+          <button type="button" class="plain" disabled={saving} onclick={() => (retax = true)}>Recalculate HST for every row</button>
         </p>
       {/if}
       <!-- Groups, not ARIA table roles: with the date picker's modal dialog inside a table cell,
@@ -328,7 +333,7 @@
         </div>
       </fieldset>
       {#if canAdd}
-        <button type="button" class="add" onclick={addRow}>+ Add another invoice number</button>
+        <button type="button" class="add" disabled={saving} onclick={addRow}>+ Add another invoice number</button>
       {/if}
     </div>
 
@@ -360,6 +365,7 @@
 </section>
 
 <style>
+  h2:focus { outline: none; }
   .earlier { container-type: inline-size; margin: 0 0 var(--sp-6); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
   header { display: flex; align-items: center; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); background: var(--accent-tint); border-bottom: 1px solid var(--border); border-radius: var(--r-lg) var(--r-lg) 0 0; }
   h2 { margin: 0 auto 0 0; font-size: var(--fs-lg); font-weight: 600; }
