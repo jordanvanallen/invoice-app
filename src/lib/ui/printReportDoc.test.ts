@@ -1,14 +1,33 @@
 import { describe, expect, test } from 'vitest';
-import type { ReportDoc } from '../report/reportDoc';
-import { openedAsPdfNote, printReport, printsViaPdf, type PrintRoutes } from './printReportDoc';
+import { cell, row, type ReportDoc } from '../report/reportDoc';
+import { openingAsPdfNote, printReport, printsViaPdf, type PrintRoutes } from './printReportDoc';
 
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
 const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
 
-const report = { title: 'Year-End Report 2026' } as unknown as ReportDoc;
-const element = { tagName: 'ARTICLE' } as unknown as HTMLElement;
-const job = { element, report, fileName: 'Year-End-Report-2026.pdf' };
+/** Stands in for the report on screen: what it shows can change while a print is under way. */
+interface FakePaper { shows: string }
+const paper = (shows: string) => ({ shows }) as unknown as HTMLElement;
+const shown = (element: HTMLElement) => (element as unknown as FakePaper).shows;
+
+function reportWith(clientName: string): ReportDoc {
+  return {
+    byline: 'North Star Inspections · prepared 2026-12-13',
+    rangeLabel: '2026',
+    pages: [{
+      title: 'Year-End Report 2026',
+      blocks: [{
+        type: 'table',
+        columns: [{ header: 'Client', width: 'fill' }, { header: 'Total', width: 'fit', align: 'right' }],
+        showHeader: true,
+        rows: [row('normal', cell(clientName), cell('$1,130.00'))],
+      }],
+    }],
+  } as unknown as ReportDoc;
+}
+
+const report = reportWith('Maple Leaf Motors — Général');
 const BYTES = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
 
 function routes(overrides: Partial<PrintRoutes> = {}): { routes: PrintRoutes; calls: string[] } {
@@ -17,48 +36,76 @@ function routes(overrides: Partial<PrintRoutes> = {}): { routes: PrintRoutes; ca
     calls,
     routes: {
       viaPdf: () => true,
+      snapshot: (element) => paper(shown(element)),
       pdfBytes: async (doc) => {
-        calls.push(`pdf of ${(doc as unknown as { title: string }).title}`);
+        calls.push(`pdf of ${doc.rangeLabel}`);
         return BYTES;
       },
       openPdf: async (bytes, fileName) => {
         calls.push(`open ${fileName} (${bytes.length} bytes)`);
       },
       printElement: async (printed) => {
-        calls.push(`print ${(printed as unknown as { tagName: string }).tagName}`);
+        calls.push(`print ${shown(printed)}`);
       },
       ...overrides,
     },
   };
 }
 
+const job = (element = paper('2026 full detail')) => ({ element, report, fileName: 'Year-End-Report-2026.pdf' });
+
 describe('printing a report', () => {
   test('on a Mac the report opens as its PDF and the app’s own print is not used', async () => {
     const { routes: mac, calls } = routes();
-    expect(await printReport(job, mac)).toBe('pdf');
-    expect(calls).toEqual(['pdf of Year-End Report 2026', 'open Year-End-Report-2026.pdf (4 bytes)']);
+    expect(await printReport(job(), mac)).toBe('pdf');
+    expect(calls).toEqual(['pdf of 2026', 'open Year-End-Report-2026.pdf (4 bytes)']);
   });
 
-  test('on Windows the report is printed straight from the app', async () => {
+  test('the page is told the PDF is on its way before the PDF is made', async () => {
+    const order: string[] = [];
+    const { routes: mac } = routes({
+      pdfBytes: async () => { order.push('pdf made'); return BYTES; },
+    });
+    await printReport({ ...job(), openingAsPdf: () => order.push('told') }, mac);
+    expect(order).toEqual(['told', 'pdf made']);
+  });
+
+  test('on Windows the report is printed straight from the app and no PDF is announced', async () => {
     const { routes: windows, calls } = routes({ viaPdf: () => false });
-    expect(await printReport(job, windows)).toBe('webview');
-    expect(calls).toEqual(['print ARTICLE']);
+    let told = false;
+    expect(await printReport({ ...job(), openingAsPdf: () => { told = true; } }, windows)).toBe('webview');
+    expect(calls).toEqual(['print 2026 full detail']);
+    expect(told).toBe(false);
   });
 
   test('a PDF that cannot be made is printed from the app instead', async () => {
     const { routes: broken, calls } = routes({
       pdfBytes: async () => { throw new Error('out of memory'); },
     });
-    expect(await printReport(job, broken)).toBe('webview');
-    expect(calls).toEqual(['print ARTICLE']);
+    expect(await printReport(job(), broken)).toBe('webview');
+    expect(calls).toEqual(['print 2026 full detail']);
   });
 
   test('a PDF that cannot be opened is printed from the app instead', async () => {
     const { routes: noViewer, calls } = routes({
       openPdf: async () => { throw new Error('no application is set to open PDFs'); },
     });
-    expect(await printReport(job, noViewer)).toBe('webview');
-    expect(calls).toEqual(['pdf of Year-End Report 2026', 'print ARTICLE']);
+    expect(await printReport(job(), noViewer)).toBe('webview');
+    expect(calls).toEqual(['pdf of 2026', 'print 2026 full detail']);
+  });
+
+  test('if the page changes while the PDF is being made, the fallback still prints the report that was asked for', async () => {
+    const onScreen = paper('2026 full detail');
+    const { routes: noViewer, calls } = routes({
+      pdfBytes: async () => {
+        // The person picks another year while the PDF is being prepared.
+        (onScreen as unknown as FakePaper).shows = '2025 summary only';
+        return BYTES;
+      },
+      openPdf: async () => { throw new Error('no viewer'); },
+    });
+    expect(await printReport(job(onScreen), noViewer)).toBe('webview');
+    expect(calls).toEqual(['print 2026 full detail']);
   });
 
   test('when the app’s own print is refused as well, the failure is reported', async () => {
@@ -66,27 +113,33 @@ describe('printing a report', () => {
       openPdf: async () => { throw new Error('no viewer'); },
       printElement: async () => { throw new Error('printing is not allowed'); },
     });
-    await expect(printReport(job, nothingWorks)).rejects.toThrow('printing is not allowed');
+    await expect(printReport(job(), nothingWorks)).rejects.toThrow('printing is not allowed');
   });
 });
 
-describe('which apps print through the PDF viewer', () => {
+describe('which reports print through the PDF viewer', () => {
   test('the Mac app and the Linux build do; the Windows app does not', () => {
-    expect(printsViaPdf(MAC, true)).toBe(true);
-    expect(printsViaPdf(LINUX, true)).toBe(true);
-    expect(printsViaPdf(WINDOWS, true)).toBe(false);
+    expect(printsViaPdf(MAC, true, report)).toBe(true);
+    expect(printsViaPdf(LINUX, true, report)).toBe(true);
+    expect(printsViaPdf(WINDOWS, true, report)).toBe(false);
   });
 
   test('a browser preview of the app never does: it has no way to open a file', () => {
-    expect(printsViaPdf(MAC, false)).toBe(false);
+    expect(printsViaPdf(MAC, false, report)).toBe(false);
+  });
+
+  test('a report with text the PDF cannot draw is printed from the app, with every character', () => {
+    expect(printsViaPdf(MAC, true, reportWith('李四 Auto'))).toBe(false);
+    expect(printsViaPdf(MAC, true, reportWith('Paid in full 👍'))).toBe(false);
+    expect(printsViaPdf(MAC, true, reportWith('Garage Côté & Fils'))).toBe(true);
   });
 });
 
-describe('the note shown once the PDF has opened', () => {
+describe('the note shown when the report goes to the PDF viewer', () => {
   test('names the shortcut for the computer it is on', () => {
-    expect(openedAsPdfNote(MAC)).toBe(
-      'The report opened as a PDF, ready to print. Press Command-P in that window to print it.',
+    expect(openingAsPdfNote(MAC)).toBe(
+      'The report opens as a PDF, ready to print. Press Command-P in that window to print it.',
     );
-    expect(openedAsPdfNote(LINUX)).toContain('Press Ctrl+P in that window');
+    expect(openingAsPdfNote(LINUX)).toContain('Press Ctrl+P in that window');
   });
 });

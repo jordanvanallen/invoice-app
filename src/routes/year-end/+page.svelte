@@ -19,7 +19,7 @@
   import { toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot } from '$lib/ui/printReport';
-  import { openedAsPdfNote, printReport } from '$lib/ui/printReportDoc';
+  import { openingAsPdfNote, printReport } from '$lib/ui/printReportDoc';
   import { isPrintShortcut } from '$lib/ui/printShortcut';
   import '$lib/styles/history.css';
 
@@ -35,7 +35,7 @@
   let saving = $state(false);
   let printing = $state(false);
   let actionError = $state('');
-  /** Where the printout went, when it opened in the PDF viewer rather than in a print window. */
+  /** Where the printout is going, when it opens in the PDF viewer rather than in a print window. */
   let printNote = $state('');
   let paper = $state<HTMLElement>();
   const requests = createLatestRequestGate();
@@ -115,9 +115,13 @@
         element: paper,
         report,
         fileName: `Year-End-Report-${input.year}.pdf`,
+        // Said before the viewer takes over the screen, while this window is still in front.
+        openingAsPdf: () => { printNote = openingAsPdfNote(navigator.userAgent); },
       });
-      if (printedAs === 'pdf') printNote = openedAsPdfNote(navigator.userAgent);
+      // It was printed from the app after all: there is no PDF window to point to.
+      if (printedAs === 'webview') printNote = '';
     } catch (error) {
+      printNote = '';
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;
     } finally {
       printing = false;
@@ -164,9 +168,7 @@
         onclick={() => usePreset(YEAR_END_FULL_DETAIL)}>Full detail</button>
     </div>
     <div class="actions">
-      <button type="button" class="secondary" disabled={!reportReady || printing} onclick={print}>
-        {printing ? 'Preparing…' : 'Print'}
-      </button>
+      <button type="button" class="secondary" disabled={!reportReady || printing} onclick={print}>Print</button>
       <button type="button" class="primary" disabled={!reportReady || saving} onclick={downloadPdf}>
         {saving ? 'Saving…' : 'Download PDF'}
       </button>

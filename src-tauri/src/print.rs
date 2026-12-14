@@ -10,9 +10,12 @@
 //! while the window title stays the plain file name.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::ipc::{InvokeBody, Request};
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
@@ -21,6 +24,13 @@ const FOLDER: &str = "Invoice Maker Print";
 /// Printouts older than this are removed the next time something is printed.
 const KEPT_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 const LONGEST_NAME: usize = 120;
+/// In each printout's folder: the name of the PDF this app wrote there. Only
+/// that file is ever removed again.
+const RECORD: &str = "printed-by-invoice-maker";
+/// How many folder names to try for one printout before giving up.
+const FOLDER_NAMES: u32 = 50;
+/// The request header carrying the PDF's file name; the body is the PDF.
+const NAME_HEADER: &str = "file-name";
 
 static SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
@@ -46,6 +56,10 @@ fn is_printout_folder(name: &str) -> bool {
     }
 }
 
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|details| details.is_file())
+}
+
 fn create_private_folder(path: &Path) -> std::io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -56,17 +70,19 @@ fn create_private_folder(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-/// Remove printouts older than a day. Only folders this module made, and only
-/// the PDFs in them: anything else is left where it is. Nothing here is worth
-/// failing a print over, so every error is passed by.
+/// Remove printouts older than a day: in each folder this module made, the one
+/// PDF its record names, then the record, then the folder if nothing else is
+/// in it. A file the app did not write is never removed, whatever its name.
+/// Nothing here is worth failing a print over, so every error is passed by.
 fn remove_old_printouts(root: &Path, now: SystemTime) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
     for entry in entries.flatten() {
+        let folder = entry.path();
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Ok(details) = fs::symlink_metadata(entry.path()) else {
+        let Ok(details) = fs::symlink_metadata(&folder) else {
             continue;
         };
         if !details.is_dir() || !is_printout_folder(name) {
@@ -77,20 +93,39 @@ fn remove_old_printouts(root: &Path, now: SystemTime) {
             .ok()
             .and_then(|modified| now.duration_since(modified).ok())
             .is_some_and(|age| age > KEPT_FOR);
-        if !old {
+        let record = folder.join(RECORD);
+        if !old || !is_regular_file(&record) {
             continue;
         }
-        if let Ok(files) = fs::read_dir(entry.path()) {
-            for file in files.flatten() {
-                let is_pdf = file.file_name().to_str().is_some_and(is_plain_pdf_name);
-                let is_file = fs::symlink_metadata(file.path()).is_ok_and(|d| d.is_file());
-                if is_pdf && is_file {
-                    let _ = fs::remove_file(file.path());
-                }
+        if let Ok(written) = fs::read_to_string(&record) {
+            if is_plain_pdf_name(&written) && is_regular_file(&folder.join(&written)) {
+                let _ = fs::remove_file(folder.join(&written));
             }
         }
-        let _ = fs::remove_dir(entry.path()); // only if it is now empty
+        let _ = fs::remove_file(&record);
+        let _ = fs::remove_dir(&folder); // only if it is now empty
     }
+}
+
+/// A new, empty folder for one printout. A name already taken (the clock can
+/// show the same millisecond twice across restarts) is passed over.
+fn new_printout_folder(root: &Path, now: SystemTime) -> Result<PathBuf, String> {
+    let stamp = now
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis())
+        .unwrap_or(0);
+    for _ in 0..FOLDER_NAMES {
+        let folder = root.join(format!(
+            "{stamp}-{}",
+            SEQUENCE.fetch_add(1, Ordering::Relaxed)
+        ));
+        match create_private_folder(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Err("No folder could be made for the printout".to_string())
 }
 
 /// Write the PDF into a new folder under `root` and return where it is.
@@ -106,44 +141,77 @@ fn write_for_printing(
     if !bytes.starts_with(b"%PDF-") {
         return Err("The report did not come out as a PDF".to_string());
     }
-    if !root.is_dir() {
-        create_private_folder(root).map_err(|error| error.to_string())?;
+    match create_private_folder(root) {
+        Ok(()) => {}
+        // Already there, or made by a print that started at the same moment.
+        Err(_) if root.is_dir() => {}
+        Err(error) => return Err(error.to_string()),
     }
     remove_old_printouts(root, now);
-    let stamp = now
-        .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_millis())
-        .unwrap_or(0);
-    let folder = root.join(format!(
-        "{stamp}-{}",
-        SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    create_private_folder(&folder).map_err(|error| error.to_string())?;
+    let folder = new_printout_folder(root, now)?;
+    // The record first: a PDF with no record would never be cleaned up.
+    fs::write(folder.join(RECORD), file_name).map_err(|error| error.to_string())?;
     let path = folder.join(file_name);
     fs::write(&path, bytes).map_err(|error| error.to_string())?;
     Ok(path)
 }
 
+/// Run a program that opens a file and say whether it succeeded.
+fn run_and_check(command: &mut Command) -> Result<(), String> {
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if said.is_empty() {
+        format!("The PDF viewer could not be opened ({})", output.status)
+    } else {
+        said
+    })
+}
+
+/// Open the PDF in the default PDF viewer.
+///
+/// On a Mac this runs `open` itself and reads its result: `open` reports when
+/// no application can open the file, which the opener plugin does not wait to
+/// hear, and the caller must know in order to print another way instead.
+fn open_in_viewer(app: &AppHandle, path: &Path) -> Result<(), String> {
+    if cfg!(target_os = "macos") {
+        return run_and_check(Command::new("/usr/bin/open").arg(path));
+    }
+    app.opener()
+        .open_path(path.to_string_lossy().into_owned(), None::<String>)
+        .map_err(|error| error.to_string())
+}
+
 /// Write a report's PDF to a temporary folder and open it in the PDF viewer.
+/// The request's body is the PDF and its `file-name` header the name to give it.
 #[tauri::command]
-pub async fn open_pdf_for_printing(
-    app: AppHandle,
-    file_name: String,
-    bytes: Vec<u8>,
-) -> Result<(), String> {
-    let path = tauri::async_runtime::spawn_blocking(move || {
-        write_for_printing(
+pub async fn open_pdf_for_printing(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let file_name = request
+        .headers()
+        .get(NAME_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("The printout has no file name")?
+        .to_string();
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The report did not come out as a PDF".to_string());
+    };
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = write_for_printing(
             &std::env::temp_dir().join(FOLDER),
             &file_name,
             &bytes,
             SystemTime::now(),
-        )
+        )?;
+        open_in_viewer(&app, &path)
     })
     .await
-    .map_err(|error| error.to_string())??;
-    app.opener()
-        .open_path(path.to_string_lossy().into_owned(), None::<String>)
-        .map_err(|error| error.to_string())
+    .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -240,10 +308,15 @@ mod tests {
         let stranger = folder.root().join("someone-elses-folder");
         fs::create_dir(&stranger).unwrap();
         fs::write(stranger.join("keep.pdf"), PDF).unwrap();
+        let unrecorded = folder.root().join("1-1");
+        fs::create_dir(&unrecorded).unwrap();
+        fs::write(unrecorded.join("Receipts.pdf"), PDF).unwrap();
         let loose = folder.root().join("loose.pdf");
         fs::write(&loose, PDF).unwrap();
         let old_folder = old.parent().unwrap().to_path_buf();
         fs::write(old_folder.join("notes.txt"), "not a printout").unwrap();
+        // A PDF someone put beside the printout: not the one the app wrote.
+        fs::write(old_folder.join("Receipts.pdf"), PDF).unwrap();
 
         // An hour later: still there.
         let soon = earlier + Duration::from_secs(60 * 60);
@@ -256,10 +329,78 @@ mod tests {
         let newest = write_for_printing(&folder.root(), "Year-End-Report-2026.pdf", PDF, later)
             .expect("printout two days later");
         assert!(!old.exists());
+        assert!(!old_folder.join(RECORD).exists());
         assert!(old_folder.join("notes.txt").exists());
+        assert!(old_folder.join("Receipts.pdf").exists());
+        assert!(unrecorded.join("Receipts.pdf").exists());
         assert!(stranger.join("keep.pdf").exists());
         assert!(loose.exists());
         assert!(newest.exists());
+    }
+
+    #[test]
+    fn an_old_printout_with_nothing_else_beside_it_is_removed_folder_and_all() {
+        let folder = Folder::new("prune-whole");
+        let earlier = SystemTime::now();
+        let old = write_for_printing(&folder.root(), "Year-End-Report-2025.pdf", PDF, earlier)
+            .expect("old printout");
+        let old_folder = old.parent().unwrap().to_path_buf();
+
+        let later = earlier + Duration::from_secs(2 * 24 * 60 * 60);
+        write_for_printing(&folder.root(), "Year-End-Report-2026.pdf", PDF, later)
+            .expect("printout two days later");
+        assert!(!old_folder.exists());
+    }
+
+    #[test]
+    fn a_folder_name_already_taken_is_passed_over() {
+        let folder = Folder::new("taken");
+        let now = UNIX_EPOCH + Duration::from_millis(1_765_650_000_000);
+        fs::create_dir_all(folder.root()).unwrap();
+        // Whatever the counter gives next, the next few names are taken.
+        let next = SEQUENCE.load(Ordering::Relaxed);
+        for sequence in next..next + 3 {
+            let taken = folder.root().join(format!("1765650000000-{sequence}"));
+            fs::create_dir(&taken).unwrap();
+            fs::write(taken.join("Year-End-Report-2026.pdf"), b"%PDF-earlier").unwrap();
+        }
+
+        let path = write_for_printing(&folder.root(), "Year-End-Report-2026.pdf", PDF, now)
+            .expect("a free name is found");
+        assert_eq!(fs::read(&path).unwrap(), PDF);
+        for sequence in next..next + 3 {
+            let taken = folder.root().join(format!("1765650000000-{sequence}"));
+            assert_eq!(
+                fs::read(taken.join("Year-End-Report-2026.pdf")).unwrap(),
+                b"%PDF-earlier",
+                "an earlier printout is never overwritten"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_where_the_printout_folder_should_be_is_left_alone() {
+        let folder = Folder::new("blocked");
+        fs::write(folder.root(), "not a folder").unwrap();
+        let result = write_for_printing(
+            &folder.root(),
+            "Year-End-Report-2026.pdf",
+            PDF,
+            SystemTime::now(),
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(folder.root()).unwrap(), "not a folder");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_viewer_that_could_not_be_opened_is_reported() {
+        assert!(run_and_check(&mut Command::new("true")).is_ok());
+        assert!(run_and_check(&mut Command::new("false")).is_err());
+        let said =
+            run_and_check(Command::new("sh").args(["-c", "echo no application >&2; exit 1"]));
+        assert_eq!(said.unwrap_err(), "no application");
+        assert!(run_and_check(&mut Command::new("/no/such/program")).is_err());
     }
 
     #[test]

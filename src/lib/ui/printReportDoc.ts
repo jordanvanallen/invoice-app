@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { pdfFontCovers } from '../pdf/fontCoverage';
 import type { ReportDoc } from '../report/reportDoc';
 import { isWebKitEngine, printElement } from './printReport';
 
@@ -12,11 +13,18 @@ export interface PrintJob {
   report: ReportDoc;
   /** The PDF's file name, shown as the viewer's window title. */
   fileName: string;
+  /**
+   * Called at once, before anything is awaited, when the report is going to the
+   * PDF viewer: the moment to say so, while the app still has the person's attention.
+   */
+  openingAsPdf?: () => void;
 }
 
 export interface PrintRoutes {
-  /** Whether this app should print through the PDF viewer. */
-  viaPdf(): boolean;
+  /** Whether this report should be printed through the PDF viewer. */
+  viaPdf(report: ReportDoc): boolean;
+  /** A copy of the report on screen as it is right now. */
+  snapshot(element: HTMLElement): HTMLElement;
   pdfBytes(report: ReportDoc): Promise<Uint8Array>;
   /** Write the PDF somewhere temporary and open it in the system's PDF viewer. */
   openPdf(bytes: Uint8Array, fileName: string): Promise<void>;
@@ -27,16 +35,34 @@ export interface PrintRoutes {
  * The Mac app (and the Linux build, which shares its engine). Its webview does
  * not repeat a table's column headings on the pages a long table continues
  * onto; the generated PDF does. The Windows webview repeats them itself.
+ *
+ * Not for a report with text the PDF's font cannot draw (a Chinese client
+ * name, an emoji): the app's own print shows every character, so that report
+ * is printed from the app, complete, without the repeated headings.
  */
-export function printsViaPdf(userAgent: string, insideApp: boolean): boolean {
-  return insideApp && isWebKitEngine(userAgent);
+export function printsViaPdf(userAgent: string, insideApp: boolean, report: ReportDoc): boolean {
+  return insideApp && isWebKitEngine(userAgent) && pdfFontCovers(reportText(report));
+}
+
+/** Every piece of text in a report, in one string. */
+function reportText(report: ReportDoc): string {
+  const pieces: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === 'string') pieces.push(value);
+    else if (Array.isArray(value)) value.forEach(collect);
+    else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+  };
+  collect(report);
+  return pieces.join('\n');
 }
 
 const appRoutes: PrintRoutes = {
-  viaPdf: () => printsViaPdf(navigator.userAgent, isTauri()),
+  viaPdf: (report) => printsViaPdf(navigator.userAgent, isTauri(), report),
+  snapshot: (element) => element.cloneNode(true) as HTMLElement,
   // Loaded when first needed: the PDF builder is large and most visits never print.
   pdfBytes: async (report) => (await import('../pdf/generate')).reportPdfBytes(report),
-  openPdf: (bytes, fileName) => invoke('open_pdf_for_printing', { fileName, bytes: Array.from(bytes) }),
+  // The PDF travels as the request's body, not as a list of numbers: a long report is megabytes.
+  openPdf: (bytes, fileName) => invoke('open_pdf_for_printing', bytes, { headers: { 'file-name': fileName } }),
   printElement: (element) => printElement(element),
 };
 
@@ -46,23 +72,30 @@ const appRoutes: PrintRoutes = {
  * the PDF cannot be made or opened, the report is printed from the app
  * instead rather than not at all.
  *
+ * Either way what is printed is the report as it was when Print was pressed,
+ * whatever the page shows by the time the PDF has been made.
+ *
  * Says which way it went, so the page can tell the person where to look.
  */
 export async function printReport(job: PrintJob, routes: PrintRoutes = appRoutes): Promise<PrintedAs> {
-  if (routes.viaPdf()) {
-    try {
-      await routes.openPdf(await routes.pdfBytes(job.report), job.fileName);
-      return 'pdf';
-    } catch {
-      // Fall through to the app's own print.
-    }
+  if (!routes.viaPdf(job.report)) {
+    await routes.printElement(job.element);
+    return 'webview';
   }
-  await routes.printElement(job.element);
+  const asAsked = routes.snapshot(job.element);
+  job.openingAsPdf?.();
+  try {
+    await routes.openPdf(await routes.pdfBytes(job.report), job.fileName);
+    return 'pdf';
+  } catch {
+    // Fall through to the app's own print.
+  }
+  await routes.printElement(asAsked);
   return 'webview';
 }
 
-/** What to tell the person once the report has opened in the PDF viewer. */
-export function openedAsPdfNote(userAgent: string): string {
+/** What to tell the person when the report goes to the PDF viewer. True before it opens and after. */
+export function openingAsPdfNote(userAgent: string): string {
   const shortcut = /Macintosh|Mac OS X/.test(userAgent) ? 'Command-P' : 'Ctrl+P';
-  return `The report opened as a PDF, ready to print. Press ${shortcut} in that window to print it.`;
+  return `The report opens as a PDF, ready to print. Press ${shortcut} in that window to print it.`;
 }

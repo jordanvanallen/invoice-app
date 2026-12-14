@@ -36,7 +36,7 @@
   import { defaultInvoicePeriod, toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot } from '$lib/ui/printReport';
-  import { openedAsPdfNote, printReport } from '$lib/ui/printReportDoc';
+  import { openingAsPdfNote, printReport } from '$lib/ui/printReportDoc';
   import { isPrintShortcut } from '$lib/ui/printShortcut';
   import { formatIsoDate } from '$lib/validation';
   import '$lib/styles/history.css';
@@ -77,7 +77,7 @@
   let businessName = $state('My business');
   let summaryPaper = $state<HTMLElement>();
   let printing = $state(false);
-  /** Where the printout went, when it opened in the PDF viewer rather than in a print window. */
+  /** Where the printout is going, when it opens in the PDF viewer rather than in a print window. */
   let printNote = $state('');
   const summaryRequests = createLatestRequestGate();
   const currentYear = new Date().getFullYear();
@@ -118,6 +118,10 @@
   const breakdown = $derived(rangeSummary
     ? buildExpenseBreakdown(rangeSummary.items, { untyped: 'No type yet' })
     : null);
+  /** Whether the Breakdown box is on screen: not during a search, and not for a range with nothing in it. */
+  const breakdownShown = $derived(
+    !searching && !summaryError && breakdown !== null && resolution.kind !== 'invalid' && breakdown.itemCount > 0,
+  );
   /** The selection the breakdown should describe: the date range and the reload it was read after. */
   const summaryKey = $derived(`${summaryRevision}:${JSON.stringify(resolution.kind === 'invalid' ? 'invalid' : resolution.range)}`);
   // Only while the figures on hand belong to the selection on screen. For the moment a new range is
@@ -204,12 +208,13 @@
   function onKeydown(event: KeyboardEvent): void {
     if (!isPrintShortcut(event)) return;
     event.preventDefault();
-    if (summaryDoc) void printSummary();
+    void printSummary();
   }
 
   async function printSummary(): Promise<void> {
     const current = resolution;
-    if (!summaryPaper || !summaryDoc || current.kind === 'invalid' || printing) return;
+    // Only what is on screen: during a search the breakdown, its Print button and this note are hidden.
+    if (!breakdownShown || !summaryPaper || !summaryDoc || current.kind === 'invalid' || printing) return;
     actionError = '';
     printNote = '';
     printing = true;
@@ -218,9 +223,13 @@
         element: summaryPaper,
         report: summaryDoc,
         fileName: summaryFileName(current.range),
+        // Said before the viewer takes over the screen, while this window is still in front.
+        openingAsPdf: () => { printNote = openingAsPdfNote(navigator.userAgent); },
       });
-      if (printedAs === 'pdf') printNote = openedAsPdfNote(navigator.userAgent);
+      // It was printed from the app after all: there is no PDF window to point to.
+      if (printedAs === 'webview') printNote = '';
     } catch (error) {
+      printNote = '';
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;
     } finally {
       printing = false;
@@ -461,7 +470,7 @@
 
   {#if summaryError}
     <p class="history-error" role="alert">Could not load the expense breakdown: {summaryError}</p>
-  {:else if !searching && breakdown && resolution.kind !== 'invalid' && breakdown.itemCount > 0}
+  {:else if breakdownShown && breakdown}
     <section class="history-breakdown" class:stale={!summaryCurrent} aria-busy={!summaryCurrent}
       aria-labelledby="expense-breakdown-title">
       <header class="history-breakdown-head">
@@ -526,9 +535,7 @@
       </table>
       <footer class="history-breakdown-foot">
         <span>The summary PDF and the printout show this same level of detail.</span>
-        <button type="button" class="history-export" disabled={!summaryDoc || printing} onclick={printSummary}>
-          {printing ? 'Preparing…' : 'Print'}
-        </button>
+        <button type="button" class="history-export" disabled={!summaryDoc || printing} onclick={printSummary}>Print</button>
       </footer>
       <div class="history-print-note" role="status">{#if printNote}<p>{printNote}</p>{/if}</div>
     </section>

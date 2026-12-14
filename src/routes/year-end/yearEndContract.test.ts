@@ -24,7 +24,7 @@ describe('year-end report route', () => {
   test('offers both presets and every optional part', () => {
     for (const text of [
       'Summary only', 'Full detail', 'List every invoice', 'Income by client',
-      'List every expense', 'Kilometres driven', 'Download PDF', "{printing ? 'Preparing…' : 'Print'}",
+      'List every expense', 'Kilometres driven', 'Download PDF', '>Print</button>',
     ]) {
       expect(page).toContain(text);
     }
@@ -94,6 +94,9 @@ describe('earlier invoices and expense types in the history routes', () => {
     expect(page).toContain('      level: chosenLevel,\n    }, fileName));');
     expect(page).toContain('        level,\n      })');
     expect(page).toContain('element: summaryPaper,\n        report: summaryDoc,\n        fileName: summaryFileName(current.range),');
+    // Command-P prints only what is on screen: nothing while a search hides the breakdown.
+    expect(page).toContain('if (!breakdownShown || !summaryPaper || !summaryDoc');
+    expect(page).toContain('{:else if breakdownShown && breakdown}');
     // The printout and the exported PDF carry the same file name for the same range.
     expect(page).toContain('await saveExpenseRangeSummary(range, rangeLabel, summaryFileName(range));');
     expect(page).toContain('href="/expense-types/assign"');
