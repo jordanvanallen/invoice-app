@@ -77,6 +77,7 @@
   import { addAndRefreshComboboxEntry, type ComboboxAddNewResult } from '$lib/ui/combobox';
   import { handleAutosavingWindowCloseRequest } from '$lib/ui/windowClose';
   import { focusableWithin, revealAndFocus } from '$lib/ui/reveal';
+  import { dock, showDockMessage } from '$lib/ui/dock';
 
   const ADD_LABELS: Record<ExpenseCategory, string> = {
     vehicle: 'Add a vehicle expense',
@@ -269,7 +270,7 @@
   guardDraftNavigation({
     autosave: () => autosave,
     isEditing: () => loaded && reportId !== null && !finalized,
-    onBlocked: (message) => { leaveMessage = message; },
+    onBlocked: (message) => { leaveMessage = message; showDockMessage(); },
     onLeaving: (value) => { leaving = value; },
   });
 
@@ -548,7 +549,7 @@
     {/each}
   </div>
 
-  <div class="dock">
+  <div class="dock" use:dock>
     {#if leaveMessage}<p class="leave-blocked" role="alert">{leaveMessage}</p>{/if}
     <div class="figs">
       {#each EXPENSE_CATEGORIES as category (category)}
@@ -655,13 +656,13 @@
   .undo button { min-height: 36px; padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--accent-strong); font-weight: 600; cursor: pointer; }
   .warns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-3); padding-top: var(--sp-1); }
   .warns span { color: var(--amber-600); font-size: var(--fs-sm); }
-  .dock { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--sp-8)) calc(-1 * var(--sp-8)); display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); flex-wrap: wrap; padding: var(--sp-3) var(--sp-8); background: var(--bg-surface); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
-  .figs { display: flex; align-items: baseline; gap: var(--sp-3) var(--sp-6); flex-wrap: wrap; }
+  .dock { position: sticky; z-index: 40; bottom: calc(-1 * var(--sp-8)); margin: 0 calc(-1 * var(--sp-8)) calc(-1 * var(--sp-8)); display: flex; align-items: center; gap: var(--sp-2) var(--sp-6); flex-wrap: wrap; padding: var(--sp-3) var(--sp-8); background: var(--bg-surface); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+  .figs { display: contents; }
   .fig { color: var(--text-secondary); font-size: var(--fs-sm); }
   .fig b { color: var(--text-primary); font-size: var(--fs-base); }
   .total { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-xl); color: var(--accent-strong); }
   .leave-blocked { flex: 1 0 100%; margin: 0; color: var(--red-600); font-weight: 600; }
-  .actions { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+  .actions { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-left: auto; }
   .fix { max-width: 320px; border: 0; background: transparent; color: var(--amber-600); text-decoration: underline; cursor: pointer; text-align: right; }
   .error { color: var(--red-600); }
   .confirm-line { display: flex; justify-content: space-between; gap: var(--sp-4); margin: 0; }
@@ -682,7 +683,6 @@
     .mobile-label { display: inline; }
     .row-actions { justify-self: start; }
     .dock { margin-left: calc(-1 * var(--sp-4)); margin-right: calc(-1 * var(--sp-4)); padding: var(--sp-3) var(--sp-4); }
-    .actions { width: 100%; }
     .fix { max-width: none; text-align: left; }
   }
 </style>

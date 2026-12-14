@@ -155,12 +155,12 @@
       </div>
       <div class="cell c-client">
         <span class="cell-label" aria-hidden="true">Client</span>
-        <FuzzyCombobox label="" noun="client" entries={clients} onAddNew={addClient}
+        <FuzzyCombobox label="" ariaLabel="Client" noun="client" entries={clients} onAddNew={addClient}
           inputId={`client-${row.uid}`} bind:selectedId={row.clientId} bind:text={row.clientName} />
       </div>
       <div class="cell c-location">
         <span class="cell-label" aria-hidden="true">Location</span>
-        <FuzzyCombobox label="" noun="location" entries={locations} onAddNew={addLocation}
+        <FuzzyCombobox label="" ariaLabel="Location" noun="location" entries={locations} onAddNew={addLocation}
           inputId={`location-${row.uid}`} bind:selectedId={row.locationId} bind:text={row.location} />
       </div>
       <div class="cell c-date">
@@ -272,20 +272,31 @@
        wide:    one line under the column headings */
   .card { font-size: var(--fs-base); }
   .cols, .row { gap: var(--sp-2); align-items: start; padding: var(--sp-2) var(--sp-4); }
-  .row { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)) calc(44px * var(--fs-scale)); }
+  /* In the wrapped layouts the row is a wrapping flex line. Each field's starting width (the third
+     number) decides where the lines break; what is left of a line is shared out by the first number,
+     which follows what each field holds: a VIN is eight wide capitals, a fee a few digits. */
+  .row { display: flex; flex-wrap: wrap; }
   .cols { display: none; background: var(--bg-sunken); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .4px; color: var(--text-secondary); }
   .cell { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
   .cell-label { color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .4px; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .c-number { grid-column: span 3; }
-  .c-client { grid-column: span 4; }
-  .c-location { grid-column: span 4; }
-  .c-date { grid-column: span 3; }
-  .c-vin, .c-mileage, .c-fee { grid-column: span 2; }
-  .c-del { align-self: end; }
+  .c-number { flex: 10 1 35%; }
+  .c-client { flex: 14 1 50%; }
+  .c-location { flex: 14 1 50%; }
+  .c-date { flex: 10 1 35%; }
+  .c-vin { flex: 146 1 30%; }
+  .c-mileage { flex: 114 1 24%; }
+  .c-fee { flex: 104 1 20%; }
+  .c-del { flex: none; width: calc(44px * var(--fs-scale)); align-self: end; }
+  .warns, .approval-strip { flex: none; width: 100%; }
+  /* The three short fields share the last line: a little less padding leaves room for every character. */
+  .row .c-vin input, .row .c-mileage input, .row .c-fee input { padding: 0 8px; }
   @container (min-width: 35em) {
-    .c-number, .c-client, .c-date, .c-vin { grid-column: span 2; }
-    .c-location { grid-column: span 3; }
-    .c-mileage, .c-fee { grid-column: span 1; }
+    .c-number { flex: 6 1 20%; }
+    .c-client, .c-location { flex: 9 1 30%; }
+    .c-date { flex: 8 1 28%; }
+    .c-vin { flex: 6 1 21%; }
+    .c-mileage, .c-fee { flex: 5 1 17%; }
+    .row .c-vin input, .row .c-mileage input, .row .c-fee input { padding: 0 12px; }
   }
   @container (min-width: 72em) {
     .cols, .row { display: grid; grid-template-columns: 1fr 1.5fr 1.15fr 0.9fr 0.95fr 0.7fr 0.7fr calc(44px * var(--fs-scale)); }

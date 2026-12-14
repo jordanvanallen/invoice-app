@@ -10,6 +10,7 @@
     type ComboOption,
     type ComboboxAddNewResult,
   } from '$lib/ui/combobox';
+  import { showFullValueIfCut } from '$lib/ui/fullValue';
 
   let {
     label,
@@ -169,6 +170,7 @@
       class:warn={!!error || !!warning || unlinked}
       oninput={onInput}
       onfocus={() => (open = true)}
+      onmouseenter={showFullValueIfCut}
       onkeydown={onKeydown}
       onblur={onBlur}
     />
@@ -228,7 +230,7 @@
   .dot { position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
     width: 10px; height: 10px; border-radius: 50%; background: var(--amber-600); }
   .menu { position: absolute; z-index: 20; left: 0; right: 0; top: calc(var(--input-h) + 4px);
-    margin: 0; padding: var(--sp-1); list-style: none; max-height: 280px; overflow: auto;
+    margin: 0; padding: var(--sp-1); list-style: none; max-height: min(280px, 40vh); overflow: auto;
     background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
   .menu button {
     display: block; width: 100%; text-align: left; min-height: 48px; padding: 0 var(--sp-3);

@@ -59,9 +59,14 @@ body {
    never shows black text on a dark field. */
 button, input, select, textarea { font: inherit; color: inherit; }
 .tnum { font-variant-numeric: tabular-nums; }
-:where(button, a, input, select, [tabindex]):focus-visible {
+:where(button, a, input, select, [tabindex]):focus-visible,
+:where(button, a, input, select, [tabindex]).revealed-focus:focus {
   outline: 3px solid var(--accent); outline-offset: 2px;
 }
+/* A date, a number or an amount that must stay on one line (2026-12-05 otherwise breaks at a hyphen). */
+.nw { white-space: nowrap; }
+/* An editor's totals bar that is too tall to pin in this window (see ui/dock.ts). */
+.dock-loose { position: static !important; box-shadow: none !important; }
 @media (prefers-reduced-motion: no-preference) {
   button, a, input, .card { transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease; }
 }

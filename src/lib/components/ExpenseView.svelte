@@ -25,7 +25,7 @@
       {#each items as item}
         <tr>
           <td class="date tnum">{item.date}</td>
-          <td>{item.description}</td>
+          <td class="what">{item.description}</td>
           <td class="right tnum">{formatDollars(item.amountCents)}</td>
         </tr>
       {:else}
@@ -43,8 +43,8 @@
     </div>
     <div class="meta">
       <div class="number">#{snap.reportNumber}</div>
-      <div class="muted">Report date {snap.reportDate}</div>
-      <div class="muted">Period {snap.periodStart} - {snap.periodEnd}</div>
+      <div class="muted">Report date <span class="nw">{snap.reportDate}</span></div>
+      <div class="muted">Period <span class="nw">{snap.periodStart}</span> - <span class="nw">{snap.periodEnd}</span></div>
     </div>
   </header>
 
@@ -82,7 +82,7 @@
 
 <style>
   .sheet { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg);
-    box-shadow: var(--shadow-card); padding: var(--sp-8); max-width: 820px; }
+    box-shadow: var(--shadow-card); padding: var(--sp-8); max-width: 820px; container-type: inline-size; font-size: var(--fs-base); }
   .top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-4); }
   .logo { max-width: 200px; max-height: 72px; object-fit: contain; display: block; margin-bottom: var(--sp-2); }
   .title { font-size: var(--fs-2xl); font-weight: 800; color: var(--accent-strong); letter-spacing: 1px; }
@@ -97,7 +97,7 @@
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: var(--sp-3); border-bottom: 1px solid var(--border); vertical-align: top; }
   th { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .4px; color: var(--text-secondary); }
-  .date { width: 140px; }
+  .date { width: 140px; white-space: nowrap; }
   .right { text-align: right; white-space: nowrap; }
   .empty { color: var(--text-muted); font-style: italic; }
   .totals { margin: var(--sp-6) 0 0 auto; max-width: 360px; display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -107,6 +107,18 @@
     justify-content: space-between; align-items: center; padding: var(--sp-3) var(--sp-4);
     background: var(--accent-fill); color: #fff; border-radius: var(--r-md);
     font-size: var(--fs-xl); font-weight: 700; }
+  /* With too little room for three columns (em of the sheet's own text), the date and the amount
+     share a line and the description takes the full width under them, instead of a ribbon a few
+     words wide between two columns that cannot shrink. */
+  @container (max-width: 30em) {
+    table, tbody { display: block; }
+    thead { display: none; }
+    tr { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-1) var(--sp-3); padding: var(--sp-3) 0; border-bottom: 1px solid var(--border); }
+    td { padding: 0; border: 0; }
+    .date { width: auto; font-weight: 600; }
+    .what, .empty { grid-column: 1 / -1; grid-row: 2; }
+    .empty { grid-row: 1; }
+  }
   @media (max-width: 700px) {
     .sheet { padding: var(--sp-4); }
     .top { flex-direction: column; }

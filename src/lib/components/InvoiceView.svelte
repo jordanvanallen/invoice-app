@@ -22,8 +22,8 @@
     </div>
     <div class="meta">
       <StatusPill status="finalized" invoiceNumber={snap.invoiceNumber} />
-      <div class="muted">Issued {snap.issueDate}</div>
-      <div class="muted">Billing {snap.periodStart} – {snap.periodEnd}</div>
+      <div class="muted">Issued <span class="nw">{snap.issueDate}</span></div>
+      <div class="muted">Billing <span class="nw">{snap.periodStart}</span> – <span class="nw">{snap.periodEnd}</span></div>
     </div>
   </header>
 
@@ -52,10 +52,10 @@
       <tbody>
         {#each rows as l, i}
           <tr>
-            <td>{i + 1}</td><td class="tnum">{l.inspectionNumber}</td><td>{l.clientName}</td>
-            <td>{l.location}</td><td>{l.date}</td><td class="tnum">{l.vin8}</td>
-            {#if mileage}<td class="r tnum">{l.mileageCents ? formatDollars(l.mileageCents) : ''}</td>{/if}
-            <td class="r tnum">{formatDollars(l.feeCents)}</td>
+            <td class="n" data-label="Row">{i + 1}</td><td class="tnum" data-label="Inspection #">{l.inspectionNumber}</td><td data-label="Client">{l.clientName}</td>
+            <td data-label="Location">{l.location}</td><td class="nw" data-label="Date">{l.date}</td><td class="tnum" data-label="VIN (last 8)">{l.vin8}</td>
+            {#if mileage}<td class="r tnum" class:none={!l.mileageCents} data-label="Mileage">{l.mileageCents ? formatDollars(l.mileageCents) : ''}</td>{/if}
+            <td class="r tnum" data-label="Fee">{formatDollars(l.feeCents)}</td>
           </tr>
           {@const approvalText = !preview || hasCompleteMileageApproval(l)
             ? mileageApprovalText(l)
@@ -92,7 +92,7 @@
 </article>
 
 <style>
-  .sheet { width: 100%; max-width: 1040px; container-type: inline-size; background: var(--bg-surface);
+  .sheet { width: 100%; max-width: 1040px; container-type: inline-size; font-size: var(--fs-base); background: var(--bg-surface);
     border: 1px solid var(--border); border-radius: var(--r-lg);
     box-shadow: var(--shadow-card); padding: var(--sp-8); }
   .top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-4); }
@@ -106,8 +106,10 @@
   .strong { font-weight: 700; }
   h3 { font-size: var(--fs-lg); font-weight: 600; color: var(--accent-strong); margin: var(--sp-6) 0 var(--sp-2); }
   table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-  th { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .4px; color: var(--text-secondary); }
+  /* Names wrap between words; an inspection number, a VIN and a column heading stay in one piece. */
+  th, td { text-align: left; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--border); overflow-wrap: break-word; vertical-align: top; }
+  th { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .4px; color: var(--text-secondary); white-space: nowrap; }
+  td.tnum { white-space: nowrap; }
   .mileage-approval td { padding-top: var(--sp-1); color: var(--text-secondary); font-size: var(--fs-xs); font-style: italic; }
   .r { text-align: right; white-space: nowrap; }
   .totals { margin: var(--sp-6) 0 0; margin-left: auto; max-width: 360px; display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -119,5 +121,18 @@
   @container (max-width: 860px) {
     th, td { padding-inline: var(--sp-1); }
     td { font-size: var(--fs-sm); }
+  }
+  /* Eight columns, two of them names, need about this much room for the text size in use (em of the sheet's own text).
+     With less, each inspection is listed as a block of labelled lines: squeezed into columns, the
+     names broke after every few letters. */
+  @container (max-width: 50em) {
+    table, tbody, tr, td { display: block; }
+    thead { display: none; }
+    tr { padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
+    td { display: flex; gap: var(--sp-3); padding: 2px 0; border: 0; text-align: left; white-space: normal; overflow-wrap: break-word; }
+    td::before { content: attr(data-label); flex: none; width: 7.5em; text-align: left; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .4px; text-transform: uppercase; padding-top: .15em; }
+    td.n, td.none { display: none; }
+    .mileage-approval { padding-top: 0; }
+    .mileage-approval td::before { content: none; }
   }
 </style>

@@ -18,9 +18,11 @@ function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
   reportRow.cells.forEach((entry, index) => {
     const column = table.columns[cells.length];
     const right = (entry.align ?? column?.align) === 'right';
+    const text = printableText(entry.text);
     cells.push({
-      text: printableText(entry.text),
-      ...(right ? { alignment: 'right', noWrap: true } : {}),
+      text,
+      ...(right ? { alignment: 'right' } : {}),
+      ...(right || staysOnOneLine(text, column, entry.colSpan) ? { noWrap: true } : {}),
       ...(bold ? { bold: true } : {}),
       ...(reportRow.kind === 'group' ? { fillColor: GROUP_FILL } : {}),
       ...(reportRow.kind === 'total' && table.boxed ? { color: TEAL, fontSize: 12 } : {}),
@@ -48,20 +50,42 @@ export function printableText(text: string): string {
 }
 
 /**
+ * A column that is as wide as its contents (a date, a report number, an
+ * amount) keeps each of them on one line. Left to wrap, pdfmake narrows such a
+ * column to its longest word as soon as another column has a lot of text, and
+ * "Dec 5, 2026" is printed as three lines. Anything longer than a short label
+ * may still wrap, so that it can never push the table off the page.
+ */
+const ONE_LINE_CHARS = 24;
+
+function staysOnOneLine(text: string, column: ReportTable['columns'][number] | undefined, colSpan = 1): boolean {
+  return column?.width === 'fit' && colSpan === 1 && text.length <= ONE_LINE_CHARS;
+}
+
+/**
  * Rows are normally kept whole on a page. pdfmake cannot place a row taller
  * than a page that way and leaves it out of the PDF altogether, while its
  * amount stays in the totals. So a table holding text long enough to risk that
  * lets its rows continue onto the next page instead. Text is laid out as one
  * run of words that can always wrap (see `printableText` and
- * `withBreakableText`), so its length bounds its height: 300 characters stay under half a page even in a column
- * only twelve characters wide.
+ * `withBreakableText`), so its length bounds its height: 300 characters stay
+ * under half a page even in a column only twelve characters wide. The column
+ * that takes the space left over (a description) is never that narrow: 1,000
+ * characters there stay well under a page, so an ordinary long description
+ * does not cost the whole table its unbroken rows.
  */
 const LONGEST_UNBROKEN_CELL = 300;
+const LONGEST_UNBROKEN_WIDE_CELL = 1000;
 
 function hasVeryLongCell(table: ReportTable): boolean {
-  return table.rows.some((reportRow) => (
-    reportRow.cells.some((entry) => printableText(entry.text).length > LONGEST_UNBROKEN_CELL)
-  ));
+  return table.rows.some((reportRow) => {
+    let columnIndex = 0;
+    return reportRow.cells.some((entry) => {
+      const wide = table.columns[columnIndex]?.width === 'fill' && (entry.colSpan ?? 1) === 1;
+      columnIndex += entry.colSpan ?? 1;
+      return printableText(entry.text).length > (wide ? LONGEST_UNBROKEN_WIDE_CELL : LONGEST_UNBROKEN_CELL);
+    });
+  });
 }
 
 function tableNode(table: ReportTable): Record<string, unknown> {
@@ -70,6 +94,7 @@ function tableNode(table: ReportTable): Record<string, unknown> {
         text: printableText(column.header),
         style: 'th',
         ...(column.align === 'right' ? { alignment: 'right' } : {}),
+        ...(staysOnOneLine(printableText(column.header), column) ? { noWrap: true } : {}),
       }))]
     : [];
   const node = {

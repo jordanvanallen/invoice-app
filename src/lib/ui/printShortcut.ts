@@ -5,6 +5,7 @@
  * The webview has no Print of its own for it to reach: without a handler,
  * Command-P on a report page did nothing at all.
  */
+/** (A key held down repeats: callers act on the first press only, see `event.repeat`.) */
 export function isPrintShortcut(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>,
 ): boolean {

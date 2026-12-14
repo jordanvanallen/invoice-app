@@ -19,7 +19,7 @@
   import { toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot } from '$lib/ui/printReport';
-  import { openingAsPdfNote, printReport } from '$lib/ui/printReportDoc';
+  import { PDF_REPEAT_GUARD_MS, openingAsPdfNote, printButtonLabel, printReport, type PrintedAs } from '$lib/ui/printReportDoc';
   import { isPrintShortcut } from '$lib/ui/printShortcut';
   import '$lib/styles/history.css';
 
@@ -102,6 +102,7 @@
   function onKeydown(event: KeyboardEvent): void {
     if (!isPrintShortcut(event)) return;
     event.preventDefault();
+    if (event.repeat) return; // the key is being held down
     void print();
   }
 
@@ -110,8 +111,9 @@
     actionError = '';
     printNote = '';
     printing = true;
+    let printedAs: PrintedAs | null = null;
     try {
-      const printedAs = await printReport({
+      printedAs = await printReport({
         element: paper,
         report,
         fileName: `Year-End-Report-${input.year}.pdf`,
@@ -124,7 +126,8 @@
       printNote = '';
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;
     } finally {
-      printing = false;
+      if (printedAs === 'pdf') setTimeout(() => { printing = false; }, PDF_REPEAT_GUARD_MS);
+      else printing = false;
     }
   }
 
@@ -168,7 +171,7 @@
         onclick={() => usePreset(YEAR_END_FULL_DETAIL)}>Full detail</button>
     </div>
     <div class="actions">
-      <button type="button" class="secondary" disabled={!reportReady || printing} onclick={print}>Print</button>
+      <button type="button" class="secondary" disabled={!reportReady || printing} onclick={print}>{printButtonLabel(report)}</button>
       <button type="button" class="primary" disabled={!reportReady || saving} onclick={downloadPdf}>
         {saving ? 'Saving…' : 'Download PDF'}
       </button>

@@ -24,7 +24,7 @@ describe('year-end report route', () => {
   test('offers both presets and every optional part', () => {
     for (const text of [
       'Summary only', 'Full detail', 'List every invoice', 'Income by client',
-      'List every expense', 'Kilometres driven', 'Download PDF', '>Print</button>',
+      'List every expense', 'Kilometres driven', 'Download PDF', '{printButtonLabel(report)}</button>',
     ]) {
       expect(page).toContain(text);
     }

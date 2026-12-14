@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { focusableWithin, revealAndFocus } from './reveal';
+import { focusableWithin, revealAndFocus, revealUnderWay } from './reveal';
 
 /** Just enough of an element for the helper: no DOM is loaded in these tests. */
 function element(tag: string, child: HTMLElement | null = null) {
@@ -28,6 +28,28 @@ describe('bringing a field into view', () => {
     expect(row.focus).not.toHaveBeenCalled();
     expect(input.focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(() => revealAndFocus(null)).not.toThrow();
+  });
+
+  test('marks the field so its focus ring shows, until focus leaves it', () => {
+    const classes = new Set<string>();
+    const listeners: Record<string, () => void> = {};
+    const button = {
+      ...element('button'),
+      classList: { add: (name: string) => classes.add(name), remove: (name: string) => classes.delete(name) },
+      addEventListener: (type: string, listener: () => void) => { listeners[type] = listener; },
+    } as unknown as HTMLElement;
+    revealAndFocus(button);
+    // A date field is a button: focused by a script after a mouse click, the browser gives it no ring.
+    expect(classes.has('revealed-focus')).toBe(true);
+    listeners.blur();
+    expect(classes.has('revealed-focus')).toBe(false);
+  });
+
+  test('says a scroll is under way for a moment, so nothing else scrolls against it', () => {
+    revealAndFocus(element('input'));
+    const now = performance.now();
+    expect(revealUnderWay(now)).toBe(true);
+    expect(revealUnderWay(now + 5_000)).toBe(false);
   });
 
   test('finds the field inside a wrapper', () => {

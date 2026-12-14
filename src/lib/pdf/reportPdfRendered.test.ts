@@ -91,6 +91,19 @@ describe.skipIf(!pdftotextAvailable())('an expense in the finished PDF', () => {
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('the date beside a long description', () => {
+  test('stays on one line, on the line where the description starts', async () => {
+    // pdfmake narrowed the date column to its longest word once another column held a lot of
+    // text: "Jun 1, 2026" was printed as three lines, and could be split between two pages.
+    const description = `STARTMARK ${'Front brake pads and rotors replaced after the autumn inspection run. '.repeat(6)}ENDMARK`;
+    const text = await renderedExpenseSummary(description);
+    const line = text.split('\n').find((entry) => entry.includes('STARTMARK'));
+    expect(line).toMatch(/Jun 1, 2026\s+STARTMARK/);
+    expect(line).toMatch(/7-2026\s+\$371\.23/);
+    expect(text).toContain('ENDMARK');
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('an expense report\'s own PDF', () => {
   test('a long reference with no spaces does not push the amount off the page', async () => {
     const reference = `REF${'A1B2C3D4E5'.repeat(12)}`;

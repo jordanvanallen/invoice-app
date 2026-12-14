@@ -128,9 +128,10 @@ describe('mileage report editor route', () => {
 
   test('keeps the editor with a visible reason when leaving is held back by a failed save', () => {
     const make = handler('function makeAutosave(id: number)', '\n  function clearUndo()');
-    const dock = handler('<div class="dock">', '<div class="total"');
+    const dock = handler('<div class="dock" use:dock>', '<div class="total"');
 
-    expect(page).toContain('onBlocked: (message) => { leaveMessage = message; },');
+    // The reason is shown in the totals bar, which is brought into view when it is not pinned.
+    expect(page).toContain('onBlocked: (message) => { leaveMessage = message; showDockMessage(); },');
     expect(make).toContain("leaveMessage = '';");
     expect(dock).toContain('{#if leaveMessage}<p class="leave-blocked" role="alert">{leaveMessage}</p>{/if}');
   });

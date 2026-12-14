@@ -97,5 +97,23 @@ export async function printReport(job: PrintJob, routes: PrintRoutes = appRoutes
 /** What to tell the person when the report goes to the PDF viewer. True before it opens and after. */
 export function openingAsPdfNote(userAgent: string): string {
   const shortcut = /Macintosh|Mac OS X/.test(userAgent) ? 'Command-P' : 'Ctrl+P';
-  return `The report opens as a PDF, ready to print. Press ${shortcut} in that window to print it.`;
+  return `The report opens in your PDF viewer. Choose File > Print there (${shortcut}).`;
 }
+
+/** Whether Print, in this app and for this report, opens the PDF viewer rather than a print window. */
+export function opensPdfToPrint(report: ReportDoc | null | undefined): boolean {
+  return !!report && typeof navigator !== 'undefined' && appRoutes.viaPdf(report);
+}
+
+/** The Print button's label: it says so when what it does is open a PDF. */
+export function printButtonLabel(report: ReportDoc | null | undefined): string {
+  return opensPdfToPrint(report) ? 'Open PDF to print' : 'Print';
+}
+
+/**
+ * How long Print stays unavailable after a PDF has been handed to the viewer.
+ * The viewer takes a moment to come forward; a second press in that moment
+ * (a double click, Command-P pressed twice) would open the same report again
+ * in a second window with the same title.
+ */
+export const PDF_REPEAT_GUARD_MS = 2500;

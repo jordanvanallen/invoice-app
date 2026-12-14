@@ -96,7 +96,11 @@
   .rail-footer .who { color:var(--text-secondary); font-size:var(--fs-sm); font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .rail-footer .bk { color:var(--text-muted); font-size:var(--fs-xs); }
   .rail-footer .bk.warn { color:var(--amber-600); }
-  /* The editors pin a totals bar to the bottom of this scrolling area. The scroll padding keeps a
-     field that is tabbed to, or scrolled to, clear of it instead of underneath it. */
-  main { padding:var(--sp-8); overflow:auto; scroll-padding-bottom:calc(120px * var(--fs-scale)); scroll-padding-top:var(--sp-4); }
+  /* The editors pin a totals bar to the bottom of this scrolling area and report its height here as
+     --dock-h (see ui/dock.ts). The scroll padding keeps a field that is scrolled to clear of the bar. */
+  /* position: relative makes this the box that absolutely positioned content inside it belongs to
+     (the hidden status texts, for one). Without it that content is laid out against the window,
+     makes the whole document taller than the window, and bringing a field into view can then
+     slide the entire app upwards. */
+  main { position:relative; padding:var(--sp-8); overflow:auto; scroll-padding-bottom:calc(var(--dock-h, 0px) + var(--sp-4)); scroll-padding-top:var(--sp-4); }
 </style>

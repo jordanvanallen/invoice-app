@@ -90,7 +90,9 @@ describe('expense report editor route', () => {
     expect(datePicker).toContain('function guard(event: MouseEvent, action: () => void)');
     expect(datePicker).toContain('const keyboardActivation = event.detail === 0');
     expect(datePicker).toContain('onclick={(event) => guard(event, toggle)}');
-    expect(datePicker).toContain('onclick={(event) => guard(event, () => pick(day))}');
+    expect(datePicker).toContain('onclick={(event) => { swallow(event); guard(event, () => pick(day)); }}');
+    // The calendar is shown from <body>, so a <label> around the field never sees the clicks made in it.
+    expect(datePicker).toContain('<div class="pop" use:overEverything bind:this={dialogEl}');
   });
 
   test('uses the same compact row-removal control as invoices', () => {
@@ -205,7 +207,8 @@ describe('expense report editor route', () => {
 
     expect(page).toContain('guardDraftNavigation({');
     expect(page).toContain('isEditing: () => loaded && reportId !== null && !finalized,');
-    expect(page).toContain('onBlocked: (message) => { leaveMessage = message; },');
+    // The reason is shown in the totals bar, which is brought into view when it is not pinned.
+    expect(page).toContain('onBlocked: (message) => { leaveMessage = message; showDockMessage(); },');
     expect(page).toContain('{#if leaveMessage}<p class="leave-blocked" role="alert">{leaveMessage}</p>{/if}');
     expect(page).not.toContain('onNavigate(');
     expect(page).not.toContain('flushPendingAutosave');

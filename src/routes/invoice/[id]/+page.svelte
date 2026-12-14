@@ -121,7 +121,7 @@
 {/if}
 
 <style>
-  .bar { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-6); }
+  .bar { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-6); }
   .bar .sp { flex: 1; }
   .err { color: var(--red-600); }
   .action-err { margin: 0 0 var(--sp-4); }

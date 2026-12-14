@@ -101,7 +101,7 @@ describe('invoice approval component contracts', () => {
       'moveCalendarDateByKey(date, event.key)',
       'calendarDateLabel(dateForDay(day))',
       'async function focusDay()',
-      "root?.querySelector<HTMLButtonElement>('.day')",
+      "dialogEl?.querySelector<HTMLButtonElement>('.day')",
       'async function closeAndRestoreFocus()',
       'fieldEl?.focus();',
       'function onDialogKeydown(event: KeyboardEvent)',
@@ -226,7 +226,7 @@ describe('invoice approval component contracts', () => {
     expect(view).toContain('container-type: inline-size');
     expect(view).toContain('table { width: 100%; border-collapse: collapse; }');
     expect(view).toMatch(
-      /th, td \{[^}]*padding: var\(--sp-2\) var\(--sp-3\);[^}]*overflow-wrap: anywhere;/,
+      /th, td \{[^}]*padding: var\(--sp-2\) var\(--sp-3\);[^}]*overflow-wrap: break-word;/,
     );
     expect(view).toContain('.r { text-align: right; white-space: nowrap; }');
     expect(view).toContain('@container (max-width: 860px)');

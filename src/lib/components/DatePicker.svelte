@@ -96,7 +96,7 @@
   async function focusDay() {
     await tick();
     const target = document.getElementById(`${fieldId}-day-${toIsoDate(focusDate)}`) as HTMLButtonElement | null
-      ?? root?.querySelector<HTMLButtonElement>('.day');
+      ?? dialogEl?.querySelector<HTMLButtonElement>('.day');
     target?.focus();
   }
   async function closeAndRestoreFocus() {
@@ -106,6 +106,7 @@
   }
   async function toggle() {
     if (open) { await closeAndRestoreFocus(); return; }
+    if (performance.now() - pickedAt < REOPEN_GUARD_MS) return;
     const initial = initialCalendarDate(value);
     focusDate = initial;
     view = new Date(initial.getFullYear(), initial.getMonth(), 1);
@@ -113,8 +114,20 @@
     open = true;
     await focusDay();
   }
+  // Where a picker sits inside a <label>, the Mac webview follows a click on a
+  // day with a click of its own on the label's control (this field), because
+  // the day button has gone by the time it looks: the calendar closed and at
+  // once reopened. The click on the day is cancelled so the label never acts
+  // on it (see `swallow`), and a click on the field that arrives straight
+  // after a pick is ignored as well.
+  const REOPEN_GUARD_MS = 350;
+  let pickedAt = -Infinity;
+  /** Keep a click inside the calendar from reaching a <label> around the picker. */
+  function swallow(event: MouseEvent) { event.preventDefault(); }
+
   async function pick(day: number) {
     value = toIsoDate(dateForDay(day));
+    pickedAt = performance.now();
     open = false;
     onChange();
     await tick();
@@ -191,7 +204,19 @@
   }
 
   function onDocPointer(e: MouseEvent) {
-    if (open && root && !root.contains(e.target as Node)) open = false;
+    const target = e.target as Node;
+    if (open && root && !root.contains(target) && !dialogEl?.contains(target)) open = false;
+  }
+
+  /**
+   * The calendar is shown from the end of <body>, not from inside the field's
+   * own surroundings. There it is drawn over everything else: a card or a
+   * pinned totals bar around the field cannot cover part of it, and a <label>
+   * around the field never sees the clicks made in it.
+   */
+  function overEverything(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy() { node.remove(); } };
   }
   function onViewportDismiss() {
     if (!open) return;
@@ -244,7 +269,8 @@
   </button>
 
   {#if open}
-    <div class="pop" bind:this={dialogEl} onkeydown={onDialogKeydown}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div class="pop" use:overEverything bind:this={dialogEl} onkeydown={onDialogKeydown} onclick={swallow}
       role="dialog" aria-modal="true" aria-label="Choose a date" tabindex="-1" style={popStyle}>
       <div class="nav">
         <button type="button" onclick={() => step(-1)} aria-label="Previous month">‹</button>
@@ -268,7 +294,7 @@
                     aria-label={calendarDateLabel(dateForDay(day))}
                     tabindex={isFocused(day) ? 0 : -1}
                     onpointerdown={arm}
-                    onclick={(event) => guard(event, () => pick(day))}
+                    onclick={(event) => { swallow(event); guard(event, () => pick(day)); }}
                     onkeydown={(event) => onDayKeydown(event, dateForDay(day))}
                   >{day}</button>
                 </div>

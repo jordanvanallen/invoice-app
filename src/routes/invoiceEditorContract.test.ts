@@ -12,7 +12,8 @@ describe('invoice editor route', () => {
     // Autosave persists everything but an invalid number, so there's nothing left to hold for.
     expect(page).not.toContain('unsavableReason');
     expect(page).not.toContain('canPersistInvoiceSequence');
-    expect(page).toContain('onBlocked: (message) => { leaveMessage = message; },');
+    // The reason is shown in the totals bar, which is brought into view when it is not pinned.
+    expect(page).toContain('onBlocked: (message) => { leaveMessage = message; showDockMessage(); },');
     expect(page).toContain('{#if leaveMessage}<p class="leave-blocked" role="alert">{leaveMessage}</p>{/if}');
     expect(page).not.toContain('onNavigate(');
   });

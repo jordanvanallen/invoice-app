@@ -36,7 +36,7 @@
   import { defaultInvoicePeriod, toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot } from '$lib/ui/printReport';
-  import { openingAsPdfNote, printReport } from '$lib/ui/printReportDoc';
+  import { PDF_REPEAT_GUARD_MS, openingAsPdfNote, printButtonLabel, printReport, type PrintedAs } from '$lib/ui/printReportDoc';
   import { isPrintShortcut } from '$lib/ui/printShortcut';
   import { formatIsoDate } from '$lib/validation';
   import '$lib/styles/history.css';
@@ -208,6 +208,7 @@
   function onKeydown(event: KeyboardEvent): void {
     if (!isPrintShortcut(event)) return;
     event.preventDefault();
+    if (event.repeat) return; // the key is being held down
     void printSummary();
   }
 
@@ -218,8 +219,9 @@
     actionError = '';
     printNote = '';
     printing = true;
+    let printedAs: PrintedAs | null = null;
     try {
-      const printedAs = await printReport({
+      printedAs = await printReport({
         element: summaryPaper,
         report: summaryDoc,
         fileName: summaryFileName(current.range),
@@ -232,7 +234,8 @@
       printNote = '';
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;
     } finally {
-      printing = false;
+      if (printedAs === 'pdf') setTimeout(() => { printing = false; }, PDF_REPEAT_GUARD_MS);
+      else printing = false;
     }
   }
 
@@ -535,7 +538,7 @@
       </table>
       <footer class="history-breakdown-foot">
         <span>The summary PDF and the printout show this same level of detail.</span>
-        <button type="button" class="history-export" disabled={!summaryDoc || printing} onclick={printSummary}>Print</button>
+        <button type="button" class="history-export" disabled={!summaryDoc || printing} onclick={printSummary}>{printButtonLabel(summaryDoc)}</button>
       </footer>
       <div class="history-print-note" role="status">{#if printNote}<p>{printNote}</p>{/if}</div>
     </section>

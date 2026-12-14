@@ -44,6 +44,7 @@
   import type { CatalogEntry } from '$lib/db/catalog-repo';
   import { toEditorRow, type EditorRow } from '$lib/ui/editorRow';
   import { revealAndFocus } from '$lib/ui/reveal';
+  import { dock, showDockMessage } from '$lib/ui/dock';
 
   let loaded = $state(false);
   let settings = $state<Settings | null>(null);
@@ -228,7 +229,7 @@
   guardDraftNavigation({
     autosave: () => autosave,
     isEditing: () => loaded && invoiceId !== null && !finalized,
-    onBlocked: (message) => { leaveMessage = message; },
+    onBlocked: (message) => { leaveMessage = message; showDockMessage(); },
     onLeaving: (value) => { leaving = value; },
   });
 
@@ -639,7 +640,7 @@
   </div>
 
   {#if totals}
-    <div class="dock">
+    <div class="dock" use:dock>
       {#if leaveMessage}<p class="leave-blocked" role="alert">{leaveMessage}</p>{/if}
       <div class="figs">
         <span class="fig"><span class="lbl">Completed</span> {completed.length} · <span class="lbl">No-shows</span> {noshow.length}</span>
@@ -741,17 +742,17 @@
   .sort-rows:hover:not(:disabled) { background: var(--accent-tint); }
   .sort-rows:disabled { color: var(--text-muted); cursor: default; opacity: .65; }
   .sections { display: flex; flex-direction: column; gap: var(--sp-6); padding-bottom: 96px; }
-  .dock { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--sp-8)) calc(-1 * var(--sp-8));
-    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-6); flex-wrap: wrap;
+  .dock { position: sticky; z-index: 40; bottom: calc(-1 * var(--sp-8)); margin: 0 calc(-1 * var(--sp-8)) calc(-1 * var(--sp-8));
+    display: flex; align-items: center; gap: var(--sp-2) var(--sp-6); flex-wrap: wrap;
     padding: var(--sp-3) var(--sp-8); background: var(--bg-surface); border-top: 1px solid var(--border);
     box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
   .leave-blocked { flex: 1 0 100%; margin: 0; color: var(--red-600); font-weight: 600; }
-  .figs { display: flex; align-items: center; gap: var(--sp-6); flex-wrap: wrap; }
+  .figs { display: contents; }
   .fig { color: var(--text-secondary); font-size: var(--fs-sm); }
   .fig .lbl, .dock-total .lbl { color: var(--text-muted); }
   .fig b { color: var(--text-primary); }
   .dock-total { font-size: var(--fs-xl); font-weight: 800; color: var(--accent-strong); }
-  .act { display: flex; align-items: center; gap: var(--sp-3); }
+  .act { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-left: auto; }
   .hint { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
   .hint-btn { border: none; background: transparent; cursor: pointer; color: var(--amber-600); text-decoration: underline; }
   .hint-btn:hover { color: var(--text-primary); }

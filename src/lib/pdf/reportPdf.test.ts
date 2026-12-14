@@ -46,6 +46,41 @@ describe('rows in report PDFs', () => {
   });
 });
 
+describe('columns as wide as their contents', () => {
+  function expenseList(description: string, date = 'Dec 5, 2026'): ReportDoc {
+    const report = reportWith(description);
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    table.columns = [{ header: 'Date', width: 'fit' }, ...table.columns];
+    table.rows = table.rows.map((entry) => ({ ...entry, cells: [{ text: date }, ...entry.cells] }));
+    return report;
+  }
+  const cellsOf = (report: ReportDoc) => (tables(buildReportPdf(report))[0].body as Array<Array<Record<string, unknown>>>);
+
+  test('keep a date on one line, so a long description beside it cannot stack it word by word', () => {
+    const [header, row] = cellsOf(expenseList('Brake work. '.repeat(30)));
+    expect(row[0]).toMatchObject({ text: 'Dec 5, 2026', noWrap: true });
+    expect(header[0]).toMatchObject({ text: 'Date', noWrap: true });
+    // The description takes the space left over and wraps.
+    expect(row[1].noWrap).toBeUndefined();
+  });
+
+  test('still let anything longer than a short label wrap, so the table cannot leave the page', () => {
+    const [, row] = cellsOf(expenseList('Tires', 'Sometime in the first week of December 2026'));
+    expect(row[0].noWrap).toBeUndefined();
+  });
+
+  test('an ordinary long description does not cost the table its unbroken rows', () => {
+    const [table] = tables(buildReportPdf(expenseList('Brake work. '.repeat(35)))); // about 420 characters
+    expect(table.dontBreakRows).toBe(true);
+  });
+
+  test('long text in a narrow column does: it could outgrow a page', () => {
+    const [table] = tables(buildReportPdf(expenseList('Tires', 'Reference '.repeat(35))));
+    expect(table.dontBreakRows).toBe(false);
+  });
+});
+
 describe('text in report PDFs', () => {
   test('is left alone when it is ordinary', () => {
     expect(printableText('Four winter tires, 225/65R17')).toBe('Four winter tires, 225/65R17');

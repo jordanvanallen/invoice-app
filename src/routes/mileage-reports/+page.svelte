@@ -52,6 +52,7 @@
   } from '$lib/ui/mileageEditor';
   import { handleAutosavingWindowCloseRequest } from '$lib/ui/windowClose';
   import { focusableWithin, revealAndFocus } from '$lib/ui/reveal';
+  import { dock, showDockMessage } from '$lib/ui/dock';
 
   type LoadState = 'loading' | 'ready' | 'error';
 
@@ -203,7 +204,7 @@
   guardDraftNavigation({
     autosave: () => autosave,
     isEditing: canEdit,
-    onBlocked: (message) => { leaveMessage = message; },
+    onBlocked: (message) => { leaveMessage = message; showDockMessage(); },
     onLeaving: (value) => { leaving = value; },
   });
 
@@ -548,7 +549,7 @@
     <button id="mileage-add-trip" type="button" class="add" onclick={addTrip}>+ Add a trip</button>
   </section>
 
-  <div class="dock">
+  <div class="dock" use:dock>
     {#if leaveMessage}<p class="leave-blocked" role="alert">{leaveMessage}</p>{/if}
     <div class="total" id="mileage-total" tabindex="-1">
       <span>Total</span><b class="tnum">{totalKm === null ? '—' : formatKm(totalKm)}</b>
@@ -647,11 +648,11 @@
   .undo button { min-height: 36px; padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg-surface); color: var(--accent-strong); font-weight: 600; cursor: pointer; }
   .warns { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-3); padding-top: var(--sp-1); }
   .warns span { color: var(--amber-600); font-size: var(--fs-sm); }
-  .dock { position: sticky; bottom: 0; margin: 0 calc(-1 * var(--sp-8)) calc(-1 * var(--sp-8)); display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); flex-wrap: wrap; padding: var(--sp-3) var(--sp-8); background: var(--bg-surface); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
+  .dock { position: sticky; z-index: 40; bottom: calc(-1 * var(--sp-8)); margin: 0 calc(-1 * var(--sp-8)) calc(-1 * var(--sp-8)); display: flex; align-items: center; gap: var(--sp-2) var(--sp-6); flex-wrap: wrap; padding: var(--sp-3) var(--sp-8); background: var(--bg-surface); border-top: 1px solid var(--border); box-shadow: 0 -4px 16px rgba(0,0,0,.08); }
   .total { display: flex; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-xl); color: var(--accent-strong); }
   .total:focus { outline: none; }
   .leave-blocked { flex: 1 0 100%; margin: 0; color: var(--red-600); font-weight: 600; }
-  .actions { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
+  .actions { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin-left: auto; }
   .fix { max-width: 320px; border: 0; background: transparent; color: var(--amber-600); text-decoration: underline; cursor: pointer; text-align: right; }
   .error { color: var(--red-600); }
   .load-error { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); }
@@ -686,7 +687,6 @@
     .distance { justify-content: flex-start; }
     .f-del { justify-self: start; }
     .dock { margin-left: calc(-1 * var(--sp-4)); margin-right: calc(-1 * var(--sp-4)); padding: var(--sp-3) var(--sp-4); }
-    .actions { width: 100%; }
     .fix { max-width: none; text-align: left; }
   }
 </style>

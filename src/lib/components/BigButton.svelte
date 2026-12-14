@@ -21,7 +21,7 @@
   .btn {
     min-height: 56px; min-width: 160px; padding: 0 var(--sp-6);
     border-radius: var(--r-sm); font-size: var(--fs-base); font-weight: 600;
-    border: 1px solid transparent; cursor: pointer;
+    border: 1px solid transparent; cursor: pointer; white-space: nowrap;
   }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
   .primary { background: var(--accent-fill); color: #fff; }

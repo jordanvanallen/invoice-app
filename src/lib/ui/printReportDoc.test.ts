@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest';
 import { cell, row, type ReportDoc } from '../report/reportDoc';
-import { openingAsPdfNote, printReport, printsViaPdf, type PrintRoutes } from './printReportDoc';
+import {
+  PDF_REPEAT_GUARD_MS,
+  openingAsPdfNote,
+  opensPdfToPrint,
+  printButtonLabel,
+  printReport,
+  printsViaPdf,
+  type PrintRoutes,
+} from './printReportDoc';
 
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)';
 const LINUX = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
@@ -137,9 +145,20 @@ describe('which reports print through the PDF viewer', () => {
 
 describe('the note shown when the report goes to the PDF viewer', () => {
   test('names the shortcut for the computer it is on', () => {
-    expect(openingAsPdfNote(MAC)).toBe(
-      'The report opens as a PDF, ready to print. Press Command-P in that window to print it.',
-    );
-    expect(openingAsPdfNote(LINUX)).toContain('Press Ctrl+P in that window');
+    expect(openingAsPdfNote(MAC)).toBe('The report opens in your PDF viewer. Choose File > Print there (Command-P).');
+    expect(openingAsPdfNote(LINUX)).toContain('(Ctrl+P)');
+  });
+});
+
+describe('the Print button', () => {
+  test('is plain Print wherever the report is printed from the app itself', () => {
+    // These tests run outside the desktop app, where nothing can be opened in a PDF viewer.
+    expect(opensPdfToPrint(report)).toBe(false);
+    expect(printButtonLabel(report)).toBe('Print');
+    expect(printButtonLabel(null)).toBe('Print');
+  });
+
+  test('stays unavailable long enough for the PDF viewer to come forward', () => {
+    expect(PDF_REPEAT_GUARD_MS).toBeGreaterThanOrEqual(1500);
   });
 });
