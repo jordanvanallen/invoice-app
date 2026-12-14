@@ -21,7 +21,7 @@
       <div class="sub">Vehicle Inspection Services</div>
     </div>
     <div class="meta">
-      <StatusPill status="finalized" invoiceNumber={snap.invoiceNumber} />
+      <StatusPill status={preview ? 'preview' : 'finalized'} invoiceNumber={snap.invoiceNumber} />
       <div class="muted">Issued <span class="nw">{snap.issueDate}</span></div>
       <div class="muted">Billing <span class="nw">{snap.periodStart}</span> – <span class="nw">{snap.periodEnd}</span></div>
     </div>

@@ -12,3 +12,11 @@ export function showFullValueIfCut(event: MouseEvent): void {
 export function withoutExample(label: string): string {
   return label.replace(/\s*\(e\.g\.[^)]*\)\s*$/, '');
 }
+
+/**
+ * The `size` for a box that should be as long as the name in it, within reason: the row it is
+ * in then gives a long name a line to itself rather than cutting it off beside its buttons.
+ */
+export function nameSize(name: string): number {
+  return Math.min(80, Math.max(14, name.length + 2));
+}

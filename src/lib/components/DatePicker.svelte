@@ -86,11 +86,19 @@
     const r = fieldEl.getBoundingClientRect();
     const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-scale')) || 1;
     const w = 288 * scale, h = 348 * scale, gap = 4, m = 8;
-    const left = Math.max(m, Math.min(r.left, window.innerWidth - w - m));
+    let left = Math.max(m, Math.min(r.left, window.innerWidth - w - m));
     let top = r.bottom + gap;
     if (top + h > window.innerHeight - m) {
       const above = r.top - gap - h;
-      top = above >= m ? above : Math.max(m, window.innerHeight - h - m);
+      if (above >= m) {
+        top = above;
+      } else {
+        // No room below or above (a small window, large text): beside the field if it fits there,
+        // so the date being changed stays in view; over the field only as a last resort.
+        top = Math.max(m, window.innerHeight - h - m);
+        if (r.right + gap + w <= window.innerWidth - m) left = r.right + gap;
+        else if (r.left - gap - w >= m) left = r.left - gap - w;
+      }
     }
     popStyle = `top:${top}px;left:${left}px;`;
   }

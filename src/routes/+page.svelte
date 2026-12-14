@@ -314,6 +314,9 @@
   // --- Preview (read-only look at the invoice as it will print, before locking) ---
   let showPreview = $state(false);
   let previewSnap = $state<FinalizedSnapshot | null>(null);
+  let previewDialog = $state<HTMLDivElement>();
+  let previewClose = $state<HTMLButtonElement>();
+  let previewTrigger: HTMLElement | null = null;
   async function openPreview() {
     const currentSettings = settings;
     const draftSeq = seqState.draftSeq;
@@ -323,7 +326,36 @@
       sortRows: sortInvoiceRows,
       buildSnapshot: () => buildFinalizedSnapshot(buildDraft(), currentSettings, draftSeq),
     });
+    previewTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     showPreview = true;
+    await tick();
+    previewClose?.focus();
+  }
+
+  function closePreview() {
+    showPreview = false;
+    previewTrigger?.focus();
+  }
+
+  /** The preview covers the editor: Tab stays inside it, and Escape closes it (as the other previews do). */
+  function onPreviewKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closePreview();
+      return;
+    }
+    if (event.key !== 'Tab' || !previewDialog) return;
+    const focusable = [...previewDialog.querySelectorAll<HTMLElement>('button:not([disabled]), [tabindex="0"]')];
+    if (focusable.length === 0) return;
+    // Wrap at either end, and pull focus back in if it sits on the dialog itself.
+    const index = focusable.indexOf(document.activeElement as HTMLElement);
+    if (event.shiftKey && index <= 0) {
+      event.preventDefault();
+      focusable[focusable.length - 1].focus();
+    } else if (!event.shiftKey && (index === -1 || index === focusable.length - 1)) {
+      event.preventDefault();
+      focusable[0].focus();
+    }
   }
 
   async function savePdfAgain() {
@@ -666,12 +698,15 @@
   {/if}
 
   {#if showPreview && previewSnap}
-    <div class="preview-overlay" role="dialog" aria-label="Invoice preview" aria-modal="true">
+    <div class="preview-overlay" role="dialog" aria-label="Invoice preview" aria-modal="true"
+      tabindex="-1" bind:this={previewDialog} onkeydown={onPreviewKeydown}>
       <div class="preview-bar">
-        <span class="preview-note">Preview — not saved yet. Rows are sorted by date, then inspection #.</span>
-        <button class="preview-close" onclick={() => (showPreview = false)}>Close preview</button>
+        <span class="preview-note">Preview — not locked yet. Rows are sorted by date, then inspection #. Close the preview to lock and save.</span>
+        <button class="preview-close" bind:this={previewClose} onclick={closePreview}>Close preview</button>
       </div>
-      <div class="preview-body">
+      <!-- A scrolling region must be reachable from the keyboard to be scrolled from it. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="preview-body" role="region" aria-label="Invoice preview page" tabindex="0">
         <InvoiceView snap={previewSnap} preview />
       </div>
     </div>
@@ -766,6 +801,7 @@
   .done-actions { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 
   .preview-overlay { position: fixed; inset: 0; z-index: 80; background: var(--bg-canvas); display: flex; flex-direction: column; }
+  .preview-overlay:focus { outline: none; }
   .preview-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
     padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--border); background: var(--bg-surface); }
   .preview-note { color: var(--text-secondary); font-size: var(--fs-sm); }

@@ -576,10 +576,12 @@
     <div class="preview-overlay" role="dialog" aria-label="Mileage report preview" aria-modal="true"
       tabindex="-1" bind:this={previewDialog} onkeydown={onPreviewKeydown}>
       <div class="preview-bar">
-        <span>Preview - not locked yet. The editor now matches this date order.</span>
+        <span>Preview - not locked yet. The editor now matches this date order. Close the preview to lock and save.</span>
         <button class="secondary-button" bind:this={previewClose} onclick={closePreview}>Close preview</button>
       </div>
-      <div class="preview-body"><MileageView snap={previewSnapshot} /></div>
+      <!-- A scrolling region must be reachable from the keyboard to be scrolled from it. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="preview-body" role="region" aria-label="Mileage report preview page" tabindex="0"><MileageView snap={previewSnapshot} /></div>
     </div>
   {/if}
 

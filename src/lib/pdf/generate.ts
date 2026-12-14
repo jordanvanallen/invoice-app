@@ -6,7 +6,7 @@ import type { ExpenseSnapshot } from '../expense/types';
 import { buildInvoiceDoc } from './invoiceDoc';
 import { buildExpenseDoc } from './expenseDoc';
 import { buildSummaryDoc, type SummaryInput } from './yearSummaryDoc';
-import { buildExpenseSummaryDoc, type ExpenseSummaryInput } from './expenseSummaryDoc';
+import { expenseSummaryReport, type ExpenseSummaryInput } from './expenseSummaryDoc';
 import type { MileageSnapshot } from '../mileage/types';
 import { buildMileageDoc } from './mileageDoc';
 import { getInvoiceFolder } from '../stores/prefs';
@@ -50,8 +50,40 @@ export interface SaveResult {
  * the caller shows it. The webview's own downloader is only used outside the
  * desktop app: inside it, the Mac webview stalls the whole window on a download.
  */
-async function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): Promise<SaveResult> {
-  const bytes = await docBytes(doc);
+function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): Promise<SaveResult> {
+  return savePdf(async () => ({ bytes: await docBytes(doc), doc }), fileName, subFolder);
+}
+
+/** How many times a report is laid out at most to keep its group headings off the foot of a page. */
+const MOST_REPORT_LAYOUTS = 16;
+
+/**
+ * A report's PDF. It is laid out until no group heading ("Fuel", with its
+ * total) is left as the last row on a page with its expenses overleaf: each
+ * layout names the first such heading, and the next starts a page with it
+ * (see `GroupHeadingBreaks`). Most reports need one layout; a long one a few.
+ */
+async function reportBytes(report: ReportDoc): Promise<{ bytes: Uint8Array; doc: unknown }> {
+  const startPage = new Set<string>();
+  for (let layout = 1; ; layout += 1) {
+    let firstStranded: string | null = null;
+    const doc = buildReportPdf(report, { startPage, stranded: (key) => { firstStranded ??= key; } });
+    const bytes = await docBytes(doc);
+    if (firstStranded === null || layout >= MOST_REPORT_LAYOUTS) return { bytes, doc };
+    startPage.add(firstStranded);
+  }
+}
+
+function saveReportPdf(report: ReportDoc, fileName: string, subFolder: string): Promise<SaveResult> {
+  return savePdf(() => reportBytes(report), fileName, subFolder);
+}
+
+async function savePdf(
+  make: () => Promise<{ bytes: Uint8Array; doc: unknown }>,
+  fileName: string,
+  subFolder?: string,
+): Promise<SaveResult> {
+  const { bytes, doc } = await make();
   if (!isTauri()) {
     // A browser preview of the app: use the browser's download.
     try {
@@ -120,8 +152,8 @@ export function summaryPdfBytes(input: SummaryInput): Promise<Uint8Array> {
 }
 
 /** Expense-history summary PDF bytes (exposed for tests). */
-export function expenseSummaryPdfBytes(input: ExpenseSummaryInput): Promise<Uint8Array> {
-  return docBytes(buildExpenseSummaryDoc(input));
+export async function expenseSummaryPdfBytes(input: ExpenseSummaryInput): Promise<Uint8Array> {
+  return (await reportBytes(expenseSummaryReport(input))).bytes;
 }
 
 export function saveInvoicePdf(snap: FinalizedSnapshot): Promise<SaveResult> {
@@ -152,17 +184,17 @@ export function saveExpenseSummaryPdf(
   input: ExpenseSummaryInput,
   fileName: string,
 ): Promise<SaveResult> {
-  return savePdfDoc(buildExpenseSummaryDoc(input), fileName, 'expense-summaries');
+  return saveReportPdf(expenseSummaryReport(input), fileName, 'expense-summaries');
 }
 
 /** PDF bytes for any report built on the shared report model (exposed for tests). */
-export function reportPdfBytes(report: ReportDoc): Promise<Uint8Array> {
-  return docBytes(buildReportPdf(report));
+export async function reportPdfBytes(report: ReportDoc): Promise<Uint8Array> {
+  return (await reportBytes(report)).bytes;
 }
 
 /** Save the year-end report an accountant receives, filed under `year-end-reports/`. */
 export function saveYearEndPdf(report: ReportDoc, year: number): Promise<SaveResult> {
-  return savePdfDoc(buildReportPdf(report), `Year-End-Report-${year}.pdf`, 'year-end-reports');
+  return saveReportPdf(report, `Year-End-Report-${year}.pdf`, 'year-end-reports');
 }
 
 /** Open a saved PDF in the system's default viewer; fall back to a file:// URL

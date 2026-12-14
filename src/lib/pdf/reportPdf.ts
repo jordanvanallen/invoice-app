@@ -200,7 +200,25 @@ function linesExceptWithin(continued: ReadonlySet<number>): Record<string, unkno
   };
 }
 
-function tableNode(table: ReportTable): Record<string, unknown> {
+/**
+ * Group headings to start a page with, and a way to hear about more.
+ *
+ * pdfmake keeps the rows that open a table together, and no others. A group
+ * heading further down ("Fuel", with its total) can therefore be the last row
+ * on a page, with its expenses overleaf. It cannot be told to stay with the
+ * row after it; it can be told to start a page. So a report is laid out more
+ * than once (see `reportBytes` in ./generate): each layout names, through
+ * `stranded`, the group headings it left at the foot of a page, and the next
+ * is built with the first of them in `startPage`.
+ */
+export interface GroupHeadingBreaks {
+  /** Keys of the group headings that start a page. */
+  startPage?: ReadonlySet<string>;
+  /** Called during layout with the key of each group heading left at the foot of a page. */
+  stranded?: (key: string) => void;
+}
+
+function tableNode(table: ReportTable, where = '', breaks: GroupHeadingBreaks = {}): Record<string, unknown> {
   const roomy = isRoomy(table);
   const header = table.showHeader
     ? [table.columns.map((column) => ({
@@ -212,16 +230,34 @@ function tableNode(table: ReportTable): Record<string, unknown> {
     : [];
   const body: unknown[][] = [...header];
   const continued = new Set<number>();
-  for (const reportRow of table.rows) {
+  const groupsFirst = leadingGroupRows(table);
+  let openingRows = 0; // the rows kept with the column headings: any group headings and the first row under them
+  table.rows.forEach((reportRow, rowIndex) => {
     splitLongRow(reportRow, table, roomy).forEach((part, index) => {
       if (index > 0) continued.add(body.length);
-      body.push(bodyRow(part, table, roomy));
+      const cells = bodyRow(part, table, roomy);
+      const following = table.rows[rowIndex + 1];
+      // A group heading further down the table: see `pageBreakBefore` in `buildReportPdf`.
+      if (reportRow.kind === 'group' && rowIndex > groupsFirst && index === 0 && following) {
+        const key = `${where}:${rowIndex}`;
+        // Every cell of the row (pdfmake moves a row to the next page cell by cell), though not the
+        // placeholders under a spanning cell.
+        const mark = breaks.startPage?.has(key)
+          ? { pageBreak: 'before' }
+          : { style: `${GROUP_HEADING}${key}`, headlineLevel: rowLines(following, table, roomy) };
+        for (const cell of cells as Array<Record<string, unknown>>) {
+          if (typeof cell.text === 'string') Object.assign(cell, mark);
+        }
+      }
+      body.push(cells);
+      if (rowIndex < groupsFirst || (rowIndex === groupsFirst && index === 0)) openingRows += 1;
     });
-  }
+  });
   const node = {
     table: {
-      // The column headings are never left at the foot of a page with no row under them.
-      ...(table.showHeader ? { headerRows: 1, keepWithHeaderRows: 1 } : {}),
+      // The column headings are never left at the foot of a page with no row under them, nor is a
+      // group heading that opens the table.
+      ...(table.showHeader ? { headerRows: 1, keepWithHeaderRows: Math.max(1, openingRows) } : {}),
       dontBreakRows: true,
       widths: tableWidths(table),
       body,
@@ -253,16 +289,15 @@ function tableNode(table: ReportTable): Record<string, unknown> {
  * page and the heading would be left behind on its own.)
  */
 const HEADING_PT = 34;
+/** Starts the mark on the cells of a group heading inside a table, for `pageBreakBefore`; its key follows. Not a real style. */
+const GROUP_HEADING = 'groupHeading ';
 const COLUMN_HEADINGS_PT = 18;
 const ROW_PT = 8;
 const LINE_PT = 12;
 
-/** A generous count of the lines the first row of a table takes (never too few). */
-function firstRowLines(table: ReportTable): number {
-  const first = table.rows[0];
-  if (!first) return 1;
-  const roomy = isRoomy(table);
-  const [printedFirst] = splitLongRow(first, table, roomy);
+/** A generous count of the lines a row takes (never too few). */
+function rowLines(reportRow: ReportRow, table: ReportTable, roomy: boolean): number {
+  const [printedFirst] = splitLongRow(reportRow, table, roomy);
   let columnIndex = 0;
   let lines = 1;
   for (const entry of printedFirst.cells) {
@@ -275,22 +310,40 @@ function firstRowLines(table: ReportTable): number {
   return lines;
 }
 
-function blockNode(block: ReportBlock, next?: ReportBlock): Record<string, unknown> {
+/** How many rows open a table as group headings ("Fuel", "Office supplies") before its first ordinary row. */
+function leadingGroupRows(table: ReportTable): number {
+  const first = table.rows.findIndex((reportRow) => reportRow.kind !== 'group');
+  return first === -1 ? table.rows.length : first;
+}
+
+/**
+ * A generous count of the lines taken by what opens a table and is kept together with its column
+ * headings: any group headings, and the first row under them.
+ */
+function openingLines(table: ReportTable): number {
+  const roomy = isRoomy(table);
+  const groups = leadingGroupRows(table);
+  const first = table.rows[groups];
+  // Two lines' worth for each group heading: its own line and the space around it.
+  return groups * 2 + (first ? rowLines(first, table, roomy) : 1);
+}
+
+function blockNode(block: ReportBlock, next: ReportBlock | undefined, where: string, breaks: GroupHeadingBreaks): Record<string, unknown> {
   if (block.type === 'heading') {
     return {
       text: printableText(block.text),
       style: 'sectionHead',
       margin: [0, 16, 0, 4],
       // Carried to `pageBreakBefore` below, which is given this field and little else.
-      headlineLevel: next?.type === 'table' ? firstRowLines(next) : 1,
+      headlineLevel: next?.type === 'table' ? openingLines(next) : 1,
     };
   }
   if (block.type === 'note') return { text: printableText(block.text), style: 'note', margin: [0, 6, 0, 0] };
-  return tableNode(block);
+  return tableNode(block, where, breaks);
 }
 
 /** A pdfmake document for a report: one titled part per sheet, with page numbers. Pure. */
-export function buildReportPdf(report: ReportDoc): Record<string, unknown> {
+export function buildReportPdf(report: ReportDoc, breaks: GroupHeadingBreaks = {}): Record<string, unknown> {
   assertReportDoc(report);
   const content = report.pages.flatMap((page, index) => [
     {
@@ -302,7 +355,7 @@ export function buildReportPdf(report: ReportDoc): Record<string, unknown> {
     },
     { text: printableText(report.byline), color: MUTED, margin: [0, 2, 0, 0] },
     { text: printableText(report.rangeLabel), color: MUTED, fontSize: 9, margin: [0, 2, 0, 12] },
-    ...page.blocks.map((block, blockIndex) => blockNode(block, page.blocks[blockIndex + 1])),
+    ...page.blocks.map((block, blockIndex) => blockNode(block, page.blocks[blockIndex + 1], `${index}:${blockIndex}`, breaks)),
   ]);
   return {
     pageSize: 'LETTER',
@@ -318,9 +371,17 @@ export function buildReportPdf(report: ReportDoc): Record<string, unknown> {
       headlineLevel?: number;
       startPosition?: { pageInnerHeight: number; verticalRatio: number };
     }) => {
-      if (node.style !== 'sectionHead' || !node.startPosition) return false;
+      if (!node.startPosition) return false;
       const roomLeft = node.startPosition.pageInnerHeight * (1 - node.startPosition.verticalRatio);
-      return roomLeft < HEADING_PT + COLUMN_HEADINGS_PT + ROW_PT + (node.headlineLevel ?? 1) * LINE_PT;
+      const rowUnder = ROW_PT + (node.headlineLevel ?? 1) * LINE_PT;
+      if (node.style === 'sectionHead') return roomLeft < HEADING_PT + COLUMN_HEADINGS_PT + rowUnder;
+      // A group heading inside a table ("Fuel") with no room beneath it for the first row of its
+      // group is reported, not moved: moved here, pdfmake leaves an empty shaded band where the
+      // row was. The report is built again with that heading starting a page (`GroupHeadingBreaks`).
+      if (typeof node.style === 'string' && node.style.startsWith(GROUP_HEADING) && roomLeft < ROW_PT + LINE_PT + rowUnder) {
+        breaks.stranded?.(node.style.slice(GROUP_HEADING.length));
+      }
+      return false;
     },
     footer: (currentPage: number, pageCount: number) => ({
       text: `Page ${currentPage} of ${pageCount}`,

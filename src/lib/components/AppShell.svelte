@@ -1,8 +1,17 @@
 <script lang="ts">
+  import { afterNavigate } from '$app/navigation';
   import { page } from '$app/stores';
   import { settings } from '$lib/stores/settings';
   import { lastBackupAt, backupFailed } from '$lib/stores/backup';
   let { children } = $props();
+
+  // The pages scroll inside <main>, which the router knows nothing about: left alone, a page
+  // opened from far down a long list starts scrolled as far down itself, even past its own end.
+  // Going back keeps where the list was.
+  let main = $state<HTMLElement>();
+  afterNavigate((navigation) => {
+    if (navigation.type !== 'popstate') main?.scrollTo(0, 0);
+  });
   const navGroups = [
     { id: 'invoices', label: 'Invoices', items: [
       { href: '/', label: 'New Invoice' },
@@ -65,7 +74,7 @@
       </div>
     </div>
   </nav>
-  <main>{@render children()}</main>
+  <main bind:this={main}>{@render children()}</main>
 </div>
 
 <style>

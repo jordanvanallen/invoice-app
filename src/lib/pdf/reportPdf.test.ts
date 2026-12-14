@@ -160,6 +160,59 @@ describe('headings in report PDFs', () => {
   });
 });
 
+describe('group headings in report PDFs', () => {
+  function grouped(): ReportDoc {
+    const report = reportWith('Fill-up');
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    const group = (label: string) => ({ kind: 'group' as const, cells: [{ text: label }, { text: '$20.00', align: 'right' as const }] });
+    const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text }, { text: '$10.00', align: 'right' as const }] });
+    table.rows = [group('Fuel'), item('Fill-up one'), item('Fill-up two'), group('Tires'), item('Brake work. '.repeat(30)), group('Other')];
+    return report;
+  }
+  type Cell = Record<string, unknown>;
+  const body = (doc: Record<string, unknown>) => tables(doc)[0].body as Cell[][];
+
+  test('one that opens a table is kept with the column headings and the first row under it', () => {
+    const [table] = tables(buildReportPdf(grouped()));
+    expect(table).toMatchObject({ headerRows: 1, keepWithHeaderRows: 2 });
+    // It needs no mark: pdfmake keeps those rows together itself.
+    expect(body(buildReportPdf(grouped()))[1][0].style).toBeUndefined();
+  });
+
+  test('one further down carries a key and the room its first row needs, in every cell', () => {
+    const rows = body(buildReportPdf(grouped()));
+    const tires = rows[4];
+    expect(tires[0]).toMatchObject({ text: 'Tires', style: 'groupHeading 0:0:3' });
+    expect(tires[1]).toMatchObject({ text: '$20.00', style: 'groupHeading 0:0:3' });
+    expect(tires[0].headlineLevel as number).toBeGreaterThan(15); // the long row under it
+    // The last one has nothing under it to be kept with.
+    expect(rows[rows.length - 1][0].style).toBeUndefined();
+  });
+
+  test('one left at the foot of a page is reported, and the layout is not disturbed', () => {
+    const reported: string[] = [];
+    const doc = buildReportPdf(grouped(), { stranded: (key) => reported.push(key) }) as {
+      pageBreakBefore(node: unknown): boolean;
+    };
+    const tires = body(doc as unknown as Record<string, unknown>)[4][0];
+    const at = (verticalRatio: number) => ({ ...tires, startPosition: { pageInnerHeight: 702, verticalRatio } });
+    expect(doc.pageBreakBefore(at(0.4))).toBe(false);
+    expect(reported).toEqual([]);
+    // pdfmake is not asked to move it: moved during layout, the row leaves an empty shaded band behind.
+    expect(doc.pageBreakBefore(at(0.9))).toBe(false);
+    expect(reported).toEqual(['0:0:3']);
+  });
+
+  test('one named to start a page does so in every cell that prints, and is not reported again', () => {
+    const doc = buildReportPdf(grouped(), { startPage: new Set(['0:0:3']) });
+    const tires = body(doc)[4];
+    expect(tires[0]).toMatchObject({ text: 'Tires', pageBreak: 'before' });
+    expect(tires[1]).toMatchObject({ text: '$20.00', pageBreak: 'before' });
+    expect(tires[0].style).toBeUndefined();
+  });
+});
+
 describe('columns as wide as their contents', () => {
   function expenseList(description: string, date = 'Dec 5, 2026'): ReportDoc {
     const report = reportWith(description);

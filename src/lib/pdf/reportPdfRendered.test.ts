@@ -143,6 +143,42 @@ describe.skipIf(!pdftotextAvailable())('a section at the foot of a page', () => 
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('a group heading at the foot of a page', () => {
+  test('starts the next page instead, whole, and leaves nothing behind', async () => {
+    const stranded: string[] = [];
+    let sawAGroupStartAPage = false;
+    for (let first = 28; first <= 40; first += 1) {
+      const group = (label: string, total: string) => ({ kind: 'group' as const, cells: [{ text: label, colSpan: 2 }, { text: total, align: 'right' as const }] });
+      const items = (label: string, count: number) => Array.from({ length: count }, (_, index) => ({
+        kind: 'normal' as const, cells: [{ text: 'Jun 1, 2026' }, { text: `${label} ${index + 1}` }, { text: '$1.00', align: 'right' as const }],
+      }));
+      const bytes = await reportPdfBytes({
+        byline: 'Review fixture', rangeLabel: 'All time',
+        pages: [{ title: 'Detail', blocks: [{
+          type: 'table', showHeader: true,
+          columns: [{ header: 'Date', width: 'fit' }, { header: 'Description', width: 'fill' }, { header: 'Amount', width: 'fit', align: 'right' }],
+          rows: [group('Fuel', '$900.00'), ...items('Fill-up', first), group('Tires', '$800.00'), ...items('Tire', 20), group('Parking', '$700.00'), ...items('Stall', 30)],
+        }] }],
+      });
+      const pages = pdfText(bytes, '-layout').split('\f').map((page) => (
+        page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+      )).filter((lines) => lines.length > 0);
+      pages.forEach((lines, pageIndex) => {
+        const last = lines[lines.length - 1];
+        if (pageIndex < pages.length - 1 && /^(Fuel|Tires|Parking)\b/.test(last)) stranded.push(`${first} rows: page ends with "${last}"`);
+        // After the repeated column headings.
+        if (pageIndex > 0 && /^(Tires|Parking)\b/.test(lines[1] ?? '')) sawAGroupStartAPage = true;
+        for (const line of lines) {
+          // A heading and its total are one row: never one without the other, as when only part of a row is moved.
+          if (/^(Fuel|Tires|Parking)$/.test(line) || /^\$[789]00\.00$/.test(line)) stranded.push(`${first} rows: "${line}" on its own`);
+        }
+      });
+    }
+    expect(stranded).toEqual([]);
+    expect(sawAGroupStartAPage, 'the fixture does put a group heading at a page turn').toBe(true);
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('an expense report\'s own PDF', () => {
   test('a long reference with no spaces does not push the amount off the page', async () => {
     const reference = `REF${'A1B2C3D4E5'.repeat(12)}`;

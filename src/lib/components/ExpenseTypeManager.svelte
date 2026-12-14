@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { showFullValueIfCut, withoutExample } from '$lib/ui/fullValue';
+  import { nameSize, showFullValueIfCut, withoutExample } from '$lib/ui/fullValue';
   import { getDb } from '$lib/db';
   import type { CatalogEntry } from '$lib/db/catalog-repo';
   import {
@@ -100,7 +100,7 @@
     <ul>
       {#each entries as e (e.id)}
         <li class:inactive={!e.active}>
-          <input aria-label={`Rename ${noun} ${e.name}`} class="name" value={e.name} onmouseenter={showFullValueIfCut}
+          <input aria-label={`Rename ${noun} ${e.name}`} class="name" value={e.name} size={nameSize(e.name)} onmouseenter={showFullValueIfCut}
             onblur={(ev) => rename(e, (ev.currentTarget as HTMLInputElement).value)} />
           <span class="acts">
             <button aria-label={`${e.active ? 'Deactivate' : 'Activate'} ${noun} ${e.name}`}
@@ -128,7 +128,7 @@
      large text) the buttons move to a line of their own instead of off the edge. */
   li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-height: var(--input-h); padding: var(--sp-1) 0; border-bottom: 1px solid var(--border); }
   li.inactive .name { color: var(--text-muted); text-decoration: line-through; }
-  .name { flex: 1 1 12em; min-width: 0; height: var(--target); padding: 0 12px; font-size: var(--fs-base); border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; }
+  .name { flex: 1 1 auto; min-width: 0; height: var(--target); padding: 0 12px; font-size: var(--fs-base); border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; }
   .name:hover, .name:focus { border-color: var(--border); background: var(--bg-surface); }
   .acts { flex: none; display: flex; gap: var(--sp-3); margin-left: auto; }
   .toggle, .del { min-height: var(--target); padding: 0 var(--sp-4); white-space: nowrap; border: 1px solid var(--border-strong); background: var(--bg-surface); border-radius: var(--r-sm); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }

@@ -577,10 +577,12 @@
     <div class="preview-overlay" role="dialog" aria-label="Expense report preview" aria-modal="true"
       tabindex="-1" bind:this={previewDialog} onkeydown={onPreviewKeydown}>
       <div class="preview-bar">
-        <span>Preview - not locked yet. Each section is sorted by date, then description, and the editor now matches this order.</span>
+        <span>Preview - not locked yet. Each section is sorted by date, then description, and the editor now matches this order. Close the preview to lock and save.</span>
         <button class="secondary-button" bind:this={previewClose} onclick={closePreview}>Close preview</button>
       </div>
-      <div class="preview-body"><ExpenseView snap={previewSnapshot} /></div>
+      <!-- A scrolling region must be reachable from the keyboard to be scrolled from it. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <div class="preview-body" role="region" aria-label="Expense report preview page" tabindex="0"><ExpenseView snap={previewSnapshot} /></div>
     </div>
   {/if}
 
