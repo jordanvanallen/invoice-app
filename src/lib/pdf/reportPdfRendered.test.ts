@@ -83,6 +83,10 @@ describe.skipIf(!pdftotextAvailable())('an expense in the finished PDF', () => {
     ['ordinary new lines', 'Shop supplies and fees\n'.repeat(42)],
     ['a very long description', 'Brake work on the front axle. '.repeat(200)],
     ['a very long run with no spaces', 'X'.repeat(3000)],
+    // The longest descriptions that are still kept whole on a page, in the widest letters there are.
+    ['450 characters of the widest letters', 'WWWWWWWWWW '.repeat(39)],
+    ['450 characters of wide letters with no spaces', 'M'.repeat(430)],
+    ['just over the limit for a whole row', 'WWWWWWWWWW '.repeat(42)],
   ])('one with %s is still in the PDF, start to end', async (_label, body) => {
     const text = await renderedExpenseSummary(`STARTMARK ${body} ENDMARK`);
     expect(text).toContain('STARTMARK');

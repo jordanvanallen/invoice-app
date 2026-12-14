@@ -12,7 +12,7 @@ function tableWidths(table: ReportTable): Array<string | number> {
   ));
 }
 
-function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
+function bodyRow(reportRow: ReportRow, table: ReportTable, roomy: boolean): unknown[] {
   const bold = reportRow.kind === 'group' || reportRow.kind === 'subtotal' || reportRow.kind === 'total';
   const cells: unknown[] = [];
   reportRow.cells.forEach((entry, index) => {
@@ -22,7 +22,7 @@ function bodyRow(reportRow: ReportRow, table: ReportTable): unknown[] {
     cells.push({
       text,
       ...(right ? { alignment: 'right' } : {}),
-      ...(right || staysOnOneLine(text, column, entry.colSpan) ? { noWrap: true } : {}),
+      ...(right || (roomy && staysOnOneLine(text, column, entry.colSpan)) ? { noWrap: true } : {}),
       ...(bold ? { bold: true } : {}),
       ...(reportRow.kind === 'group' ? { fillColor: GROUP_FILL } : {}),
       ...(reportRow.kind === 'total' && table.boxed ? { color: TEAL, fontSize: 12 } : {}),
@@ -54,12 +54,43 @@ export function printableText(text: string): string {
  * amount) keeps each of them on one line. Left to wrap, pdfmake narrows such a
  * column to its longest word as soon as another column has a lot of text, and
  * "Dec 5, 2026" is printed as three lines. Anything longer than a short label
- * may still wrap, so that it can never push the table off the page.
+ * may still wrap.
+ *
+ * That is only done in a "roomy" table: one whose content-width columns are
+ * all short, with a single column taking the space left over. There the
+ * unwrapped columns cannot crowd that column out or push the table off the
+ * page, however wide their letters. Any other table is laid out as before.
  */
 const ONE_LINE_CHARS = 24;
+/** The most characters the content-width columns of a roomy table hold between them. */
+const ROOMY_FIT_CHARS = 40;
 
 function staysOnOneLine(text: string, column: ReportTable['columns'][number] | undefined, colSpan = 1): boolean {
   return column?.width === 'fit' && colSpan === 1 && text.length <= ONE_LINE_CHARS;
+}
+
+/** The longest text in each column, counting headings and leaving out cells that span columns. */
+function longestByColumn(table: ReportTable): number[] {
+  const longest = table.columns.map((column) => (table.showHeader ? printableText(column.header).length : 0));
+  for (const reportRow of table.rows) {
+    let columnIndex = 0;
+    for (const entry of reportRow.cells) {
+      const span = entry.colSpan ?? 1;
+      if (span === 1 && columnIndex < longest.length) {
+        longest[columnIndex] = Math.max(longest[columnIndex], printableText(entry.text).length);
+      }
+      columnIndex += span;
+    }
+  }
+  return longest;
+}
+
+function isRoomy(table: ReportTable): boolean {
+  if (table.columns.filter((column) => column.width === 'fill').length !== 1) return false;
+  if (table.columns.some((column) => column.width !== 'fill' && column.width !== 'fit')) return false;
+  const longest = longestByColumn(table);
+  const fitChars = table.columns.reduce((sum, column, index) => (column.width === 'fit' ? sum + longest[index] : sum), 0);
+  return fitChars <= ROOMY_FIT_CHARS;
 }
 
 /**
@@ -69,40 +100,43 @@ function staysOnOneLine(text: string, column: ReportTable['columns'][number] | u
  * lets its rows continue onto the next page instead. Text is laid out as one
  * run of words that can always wrap (see `printableText` and
  * `withBreakableText`), so its length bounds its height: 300 characters stay
- * under half a page even in a column only twelve characters wide. The column
- * that takes the space left over (a description) is never that narrow: 1,000
- * characters there stay well under a page, so an ordinary long description
- * does not cost the whole table its unbroken rows.
+ * under half a page even in a column only twelve characters wide.
+ *
+ * In a roomy table (see `isRoomy`) the column that takes the space left over
+ * is at least a quarter of the page wide. Even set in the widest letters, one
+ * word to a line, 450 characters there stay under a page, so an ordinary long
+ * description does not cost the whole table its unbroken rows.
  */
 const LONGEST_UNBROKEN_CELL = 300;
-const LONGEST_UNBROKEN_WIDE_CELL = 1000;
+const LONGEST_UNBROKEN_ROOMY_CELL = 450;
 
-function hasVeryLongCell(table: ReportTable): boolean {
+function hasVeryLongCell(table: ReportTable, roomy: boolean): boolean {
   return table.rows.some((reportRow) => {
     let columnIndex = 0;
     return reportRow.cells.some((entry) => {
-      const wide = table.columns[columnIndex]?.width === 'fill' && (entry.colSpan ?? 1) === 1;
+      const wide = roomy && table.columns[columnIndex]?.width === 'fill' && (entry.colSpan ?? 1) === 1;
       columnIndex += entry.colSpan ?? 1;
-      return printableText(entry.text).length > (wide ? LONGEST_UNBROKEN_WIDE_CELL : LONGEST_UNBROKEN_CELL);
+      return printableText(entry.text).length > (wide ? LONGEST_UNBROKEN_ROOMY_CELL : LONGEST_UNBROKEN_CELL);
     });
   });
 }
 
 function tableNode(table: ReportTable): Record<string, unknown> {
+  const roomy = isRoomy(table);
   const header = table.showHeader
     ? [table.columns.map((column) => ({
         text: printableText(column.header),
         style: 'th',
         ...(column.align === 'right' ? { alignment: 'right' } : {}),
-        ...(staysOnOneLine(printableText(column.header), column) ? { noWrap: true } : {}),
+        ...(roomy && staysOnOneLine(printableText(column.header), column) ? { noWrap: true } : {}),
       }))]
     : [];
   const node = {
     table: {
       ...(table.showHeader ? { headerRows: 1 } : {}),
-      dontBreakRows: !hasVeryLongCell(table),
+      dontBreakRows: !hasVeryLongCell(table, roomy),
       widths: tableWidths(table),
-      body: [...header, ...table.rows.map((reportRow) => bodyRow(reportRow, table))],
+      body: [...header, ...table.rows.map((reportRow) => bodyRow(reportRow, table, roomy))],
     },
     layout: table.boxed ? 'noBorders' : 'lightHorizontalLines',
   };

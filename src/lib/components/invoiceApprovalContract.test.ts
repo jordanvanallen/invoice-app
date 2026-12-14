@@ -128,9 +128,14 @@ describe('invoice approval component contracts', () => {
     expect(source).toContain("if (event.key === 'Escape' && open)");
     expect(source).toContain('void closeAndRestoreFocus();');
     expect(source).toContain('function onViewportDismiss()');
-    expect(source).toContain('if (dialogEl?.contains(document.activeElement))');
+    // Dismissed by a resize or by its field scrolling out of sight, focus goes back to the field
+    // without pulling the page back to it.
+    expect(source).toContain('const hadFocus = dialogEl?.contains(document.activeElement) ?? false;');
+    expect(source).toContain('fieldEl?.focus({ preventScroll: true });');
     expect(source).toContain('onresize={onViewportDismiss}');
-    expect(source).toContain('onscroll={onViewportDismiss}');
+    // Any scrolling area, not only the window: the calendar follows its field while it is in sight.
+    expect(source).toContain("document.addEventListener('scroll', onAnyScroll, true);");
+    expect(source).toContain('if (field && field.bottom > 0 && field.top < window.innerHeight) place();');
     expect(source).not.toContain('onresize={() => (open = false)}');
     expect(source).not.toContain('onscroll={() => (open = false)}');
     expect(source).toContain('.days { display: flex; flex-direction: column; gap: 2px; }');

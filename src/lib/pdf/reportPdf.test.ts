@@ -75,6 +75,24 @@ describe('columns as wide as their contents', () => {
     expect(table.dontBreakRows).toBe(true);
   });
 
+  test('a very long description still lets rows continue onto the next page', () => {
+    const [table] = tables(buildReportPdf(expenseList('Brake work. '.repeat(40)))); // about 480 characters
+    expect(table.dontBreakRows).toBe(false);
+  });
+
+  test('a table whose narrow columns are not all short is laid out as it always was', () => {
+    // A long report number next to the date: together they could crowd the description out.
+    const report = expenseList('Brake work. '.repeat(35));
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    table.columns = [...table.columns, { header: 'Reference', width: 'fit' }];
+    table.rows = table.rows.map((entry) => ({ ...entry, cells: [...entry.cells, { text: 'REF-2026-00000000000123456' }] }));
+    const [built] = tables(buildReportPdf(report));
+    const [, row] = built.body as Array<Array<Record<string, unknown>>>;
+    expect(row[0].noWrap).toBeUndefined();
+    expect(built.dontBreakRows).toBe(false);
+  });
+
   test('long text in a narrow column does: it could outgrow a page', () => {
     const [table] = tables(buildReportPdf(expenseList('Tires', 'Reference '.repeat(35))));
     expect(table.dontBreakRows).toBe(false);

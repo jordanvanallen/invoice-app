@@ -218,14 +218,30 @@
     document.body.appendChild(node);
     return { destroy() { node.remove(); } };
   }
-  function onViewportDismiss() {
+  async function onViewportDismiss() {
     if (!open) return;
-    if (dialogEl?.contains(document.activeElement)) {
-      void closeAndRestoreFocus();
-      return;
-    }
+    const hadFocus = dialogEl?.contains(document.activeElement) ?? false;
     open = false;
+    if (!hadFocus) return;
+    await tick();
+    // Without scrolling: the page is being scrolled or resized, and focus must not pull it back.
+    fieldEl?.focus({ preventScroll: true });
   }
+
+  // The calendar is placed where its field was when it opened. When anything scrolls (the page's
+  // own scrolling area, not only the window) it follows the field, and closes once the field has
+  // gone out of sight. Scroll events do not bubble; they are caught on their way down.
+  $effect(() => {
+    if (!open) return;
+    const onAnyScroll = (event: Event) => {
+      if (dialogEl && event.target instanceof Node && dialogEl.contains(event.target)) return;
+      const field = fieldEl?.getBoundingClientRect();
+      if (field && field.bottom > 0 && field.top < window.innerHeight) place();
+      else void onViewportDismiss();
+    };
+    document.addEventListener('scroll', onAnyScroll, true);
+    return () => document.removeEventListener('scroll', onAnyScroll, true);
+  });
   function dateForDay(day: number): Date {
     return new Date(view.getFullYear(), view.getMonth(), day);
   }
@@ -243,7 +259,6 @@
   onmousedown={onDocPointer}
   onkeydown={onWindowKeydown}
   onresize={onViewportDismiss}
-  onscroll={onViewportDismiss}
 />
 
 <div class="dp" class:block bind:this={root}>

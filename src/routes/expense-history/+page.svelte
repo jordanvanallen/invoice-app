@@ -227,9 +227,9 @@
         fileName: summaryFileName(current.range),
         // Said before the viewer takes over the screen, while this window is still in front.
         openingAsPdf: () => { printNote = openingAsPdfNote(navigator.userAgent); },
+        // It is printed from the app after all: there is no PDF window to point to.
+        notOpeningAsPdf: () => { printNote = ''; },
       });
-      // It was printed from the app after all: there is no PDF window to point to.
-      if (printedAs === 'webview') printNote = '';
     } catch (error) {
       printNote = '';
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;

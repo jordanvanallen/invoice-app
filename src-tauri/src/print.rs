@@ -98,8 +98,14 @@ fn remove_old_printouts(root: &Path, now: SystemTime) {
             continue;
         }
         if let Ok(written) = fs::read_to_string(&record) {
-            if is_plain_pdf_name(&written) && is_regular_file(&folder.join(&written)) {
-                let _ = fs::remove_file(folder.join(&written));
+            let pdf = folder.join(&written);
+            if is_plain_pdf_name(&written)
+                && is_regular_file(&pdf)
+                && fs::remove_file(&pdf).is_err()
+            {
+                // Still there (open in the viewer on some systems): keep the
+                // record, so the next print knows to try again.
+                continue;
             }
         }
         let _ = fs::remove_file(&record);
@@ -187,6 +193,22 @@ fn open_in_viewer(app: &AppHandle, path: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+/// The PDF out of a request's body. It normally arrives as the bytes
+/// themselves. Where the webview cannot send a binary body, Tauri falls back
+/// to sending the same bytes as a list of numbers, which is accepted as well.
+fn pdf_bytes(body: &InvokeBody) -> Result<Vec<u8>, String> {
+    let not_a_pdf = || "The report did not come out as a PDF".to_string();
+    match body {
+        InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        InvokeBody::Json(serde_json::Value::Array(numbers)) => numbers
+            .iter()
+            .map(|number| number.as_u64().and_then(|byte| u8::try_from(byte).ok()))
+            .collect::<Option<Vec<u8>>>()
+            .ok_or_else(not_a_pdf),
+        InvokeBody::Json(_) => Err(not_a_pdf()),
+    }
+}
+
 /// Write a report's PDF to a temporary folder and open it in the PDF viewer.
 /// The request's body is the PDF and its `file-name` header the name to give it.
 #[tauri::command]
@@ -197,10 +219,7 @@ pub async fn open_pdf_for_printing(app: AppHandle, request: Request<'_>) -> Resu
         .and_then(|value| value.to_str().ok())
         .ok_or("The printout has no file name")?
         .to_string();
-    let InvokeBody::Raw(bytes) = request.body() else {
-        return Err("The report did not come out as a PDF".to_string());
-    };
-    let bytes = bytes.clone();
+    let bytes = pdf_bytes(request.body())?;
     tauri::async_runtime::spawn_blocking(move || {
         let path = write_for_printing(
             &std::env::temp_dir().join(FOLDER),
@@ -401,6 +420,23 @@ mod tests {
             run_and_check(Command::new("sh").args(["-c", "echo no application >&2; exit 1"]));
         assert_eq!(said.unwrap_err(), "no application");
         assert!(run_and_check(&mut Command::new("/no/such/program")).is_err());
+    }
+
+    #[test]
+    fn the_pdf_is_read_from_either_form_of_request_body() {
+        assert_eq!(pdf_bytes(&InvokeBody::Raw(PDF.to_vec())).unwrap(), PDF);
+        // The fallback transport sends the bytes as a list of numbers.
+        let as_numbers = serde_json::json!(PDF.to_vec());
+        assert_eq!(pdf_bytes(&InvokeBody::Json(as_numbers)).unwrap(), PDF);
+        for not_bytes in [
+            serde_json::json!({ "bytes": [37, 80] }),
+            serde_json::json!([37, 80, 256]),
+            serde_json::json!([37, -1]),
+            serde_json::json!([37, "P"]),
+            serde_json::json!(null),
+        ] {
+            assert!(pdf_bytes(&InvokeBody::Json(not_bytes)).is_err());
+        }
     }
 
     #[test]

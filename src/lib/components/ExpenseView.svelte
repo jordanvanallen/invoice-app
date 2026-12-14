@@ -81,8 +81,9 @@
 </article>
 
 <style>
+  /* width: a size container has no width of its own, and in the centred preview it would shrink to nothing. */
   .sheet { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg);
-    box-shadow: var(--shadow-card); padding: var(--sp-8); max-width: 820px; container-type: inline-size; font-size: var(--fs-base); }
+    box-shadow: var(--shadow-card); padding: var(--sp-8); width: 100%; max-width: 820px; container-type: inline-size; font-size: var(--fs-base); }
   .top { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--sp-4); }
   .logo { max-width: 200px; max-height: 72px; object-fit: contain; display: block; margin-bottom: var(--sp-2); }
   .title { font-size: var(--fs-2xl); font-weight: 800; color: var(--accent-strong); letter-spacing: 1px; }

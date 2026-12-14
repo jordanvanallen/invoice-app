@@ -89,19 +89,28 @@ export function dock(node: HTMLElement): { destroy(): void } {
       if (by !== 0) scroller.scrollBy({ top: by });
     });
   };
+  /** A field of the page itself: not the bar's own buttons, and not something in a dialog shown over the page. */
+  const ofThePage = (target: EventTarget | null): target is HTMLElement => (
+    target instanceof HTMLElement && !node.contains(target) && !target.closest('[role="dialog"], [role="alertdialog"], dialog')
+  );
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
-    if (!(target instanceof HTMLElement) || node.contains(target)) return;
+    if (!ofThePage(target)) return;
     // Only what was reached with the keyboard or by the app: a click is on something already in view.
     if (!target.matches(':focus-visible, .revealed-focus')) return;
     keepClear(target);
   };
   // A combobox's list grows and shrinks as its text is typed.
   const onInput = (event: Event) => {
-    if (event.target instanceof HTMLElement && event.target.getAttribute('aria-controls')) keepClear(event.target);
+    if (ofThePage(event.target) && event.target.getAttribute('aria-controls')) keepClear(event.target);
+  };
+  // ...and can be reopened from the keyboard (Arrow Down) with no typing and no change of focus.
+  const onKeydown = (event: KeyboardEvent) => {
+    if (ofThePage(event.target) && event.target.getAttribute('aria-controls')) keepClear(event.target);
   };
   scroller.addEventListener('focusin', onFocusIn);
   scroller.addEventListener('input', onInput);
+  scroller.addEventListener('keydown', onKeydown);
 
   return {
     destroy() {
@@ -109,6 +118,7 @@ export function dock(node: HTMLElement): { destroy(): void } {
       sizes.disconnect();
       scroller.removeEventListener('focusin', onFocusIn);
       scroller.removeEventListener('input', onInput);
+      scroller.removeEventListener('keydown', onKeydown);
       scroller.style.removeProperty('--dock-h');
     },
   };
@@ -120,7 +130,10 @@ export function dock(node: HTMLElement): { destroy(): void } {
  */
 export function showDockMessage(): void {
   if (typeof requestAnimationFrame === 'undefined') return;
-  requestAnimationFrame(() => {
-    document.querySelector<HTMLElement>('.dock-loose')?.scrollIntoView({ block: 'nearest' });
-  });
+  // Two frames: the message is drawn in the first, and the bar, now taller, may only then be
+  // measured and let go. A pinned bar is in view already, so for it this does nothing.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const bar = document.querySelector<HTMLElement>('.dock');
+    (bar?.querySelector<HTMLElement>('[role="alert"]') ?? bar)?.scrollIntoView({ block: 'nearest' });
+  }));
 }

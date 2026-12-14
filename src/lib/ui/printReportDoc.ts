@@ -18,6 +18,11 @@ export interface PrintJob {
    * PDF viewer: the moment to say so, while the app still has the person's attention.
    */
   openingAsPdf?: () => void;
+  /**
+   * Called when the PDF could not be made or opened after all, before the app's
+   * own print window (which holds the page until it is closed) takes over.
+   */
+  notOpeningAsPdf?: () => void;
 }
 
 export interface PrintRoutes {
@@ -90,6 +95,7 @@ export async function printReport(job: PrintJob, routes: PrintRoutes = appRoutes
   } catch {
     // Fall through to the app's own print.
   }
+  job.notOpeningAsPdf?.();
   await routes.printElement(asAsked);
   return 'webview';
 }
