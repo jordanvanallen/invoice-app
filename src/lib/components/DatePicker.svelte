@@ -119,6 +119,9 @@
   async function toggle() {
     if (open) { await closeAndRestoreFocus(); return; }
     if (performance.now() - pickedAt < REOPEN_GUARD_MS) return;
+    // Opened from the keyboard while scrolled out of sight, the field comes into view first: the
+    // calendar is placed against it, and would otherwise open partly off the screen.
+    fieldEl?.scrollIntoView({ block: 'nearest' });
     const initial = initialCalendarDate(value);
     focusDate = initial;
     view = new Date(initial.getFullYear(), initial.getMonth(), 1);

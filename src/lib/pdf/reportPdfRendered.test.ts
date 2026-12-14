@@ -238,6 +238,44 @@ describe.skipIf(!pdftotextAvailable())('a group heading carried to the next page
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('two group headings near the foot of a page', () => {
+  test('moving the second to the next page does not drag the first after it', async () => {
+    // "Tires" has one expense; "Other" opens with a long one. Where Other is left at the foot of a
+    // page it is given a page break. Laid out again, the row after Tires's expense (Other) is
+    // reported on the next page, which is also how a stranded Tires would look: Tires was then
+    // moved as well, and Other again, leaving a page with one heading and one row on it.
+    const wasted: string[] = [];
+    let otherCarried = 0;
+    for (let first = 22; first <= 40; first += 1) {
+      const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text: 'Jun 1, 2026' }, { text }, { text: '$1.00', align: 'right' as const }] });
+      const group = (label: string) => ({ kind: 'group' as const, cells: [{ text: label, colSpan: 2 }, { text: '$800.00', align: 'right' as const }] });
+      const bytes = await reportPdfBytes({
+        byline: 'Review fixture', rangeLabel: 'All time',
+        pages: [{ title: 'Detail', blocks: [{
+          type: 'table', showHeader: true,
+          columns: [{ header: 'Date', width: 'fit' }, { header: 'Description', width: 'fill' }, { header: 'Amount', width: 'fit', align: 'right' }],
+          rows: [
+            group('Fuel'), ...Array.from({ length: first }, (_, index) => item(`Fill-up ${index + 1}`)),
+            group('Tires'), item('One tire'),
+            group('Other'), item(`LONGROW ${'Front brake pads and rotors replaced after the autumn run. '.repeat(7)}`), item('Sundry 2'), item('Sundry 3'),
+          ],
+        }] }],
+      });
+      const pages = pdfText(bytes, '-layout').split('\f').map((page) => (
+        page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+      )).filter((lines) => lines.length > 0);
+      if (pages.length > 2) wasted.push(`${first} fill-ups: ${pages.length} pages`);
+      if (pages.length < 2) continue;
+      const top = pages[1][1] ?? '';
+      if (/^Other\b/.test(top)) otherCarried += 1;
+      // Tires and its one expense take two lines: carried, they must not have had room for both.
+      if (/^Tires\b/.test(top) && 39 - pages[0].length > 3) wasted.push(`${first} fill-ups: Tires carried with ${39 - pages[0].length} lines left on page 1`);
+    }
+    expect(otherCarried, 'the fixture does carry Other at some lengths').toBeGreaterThan(0);
+    expect(wasted).toEqual([]);
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('an expense report\'s own PDF', () => {
   test('a long reference with no spaces does not push the amount off the page', async () => {
     const reference = `REF${'A1B2C3D4E5'.repeat(12)}`;

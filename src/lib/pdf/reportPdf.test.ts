@@ -276,6 +276,22 @@ describe('group headings in report PDFs', () => {
     expect(reported).toEqual(['0:0:3']);
   });
 
+  test('one just above a heading that starts a page is left unmarked: it is known to be in order', () => {
+    // The row told to start a page is reported on its new page whatever came before it, which is
+    // how a stranded heading looks. Checked like the others, the heading above was moved as well.
+    const report = grouped();
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text }, { text: '$10.00', align: 'right' as const }] });
+    table.rows = [table.rows[0], item('Fill-up'), table.rows[3], item('One tire'), table.rows[5], item('Sundry'), item('Sundry 2'), item('Sundry 3')];
+    // Rows of the table: Fuel 0, Fill-up 1, Tires 2, One tire 3, Other 4, three sundries.
+    const marksOn = (doc: Record<string, unknown>, row: number) => [body(doc)[row + 1][0].style ?? []].flat();
+    expect(marksOn(buildReportPdf(report), 2)).toContain('group 0:0:2');
+    const withOtherMoved = buildReportPdf(report, { startPage: new Set(['0:0:4']) });
+    expect(body(withOtherMoved)[5][0]).toMatchObject({ text: 'Other', pageBreak: 'before' });
+    expect(marksOn(withOtherMoved, 2).some((name) => String(name).startsWith('group'))).toBe(false);
+  });
+
   test('one named to start a page does so in every cell that prints, and is not reported again', () => {
     const doc = buildReportPdf(grouped(), { startPage: new Set(['0:0:3']) });
     const tires = body(doc)[4];

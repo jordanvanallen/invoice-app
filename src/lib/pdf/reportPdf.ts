@@ -225,7 +225,7 @@ function tableNode(
   table: ReportTable,
   where = '',
   breaks: GroupHeadingBreaks = {},
-  markedOpenings: Set<string> = new Set(),
+  markedOpenings: Map<string, OpeningState> = new Map(),
 ): Record<string, unknown> {
   const roomy = isRoomy(table);
   const header = table.showHeader
@@ -242,6 +242,8 @@ function tableNode(
   let openingRows = 0; // the rows kept with the column headings: any group headings and the first row under them
   /** Group headings further down the table that could be left at the foot of a page: body row, and key. */
   const groupHeadings: Array<{ at: number; key: string; lines: number }> = [];
+  /** Body rows told to start a page. */
+  const startsPage = new Set<number>();
   table.rows.forEach((reportRow, rowIndex) => {
     splitLongRow(reportRow, table, roomy).forEach((part, index) => {
       if (index > 0) continued.add(body.length);
@@ -253,6 +255,7 @@ function tableNode(
           // Every cell of the row (pdfmake moves a row to the next page cell by cell), though not
           // the placeholders under a spanning cell.
           for (const cell of cells) if (typeof cell.text === 'string') cell.pageBreak = 'before';
+          startsPage.add(body.length);
         } else {
           groupHeadings.push({ at: body.length, key, lines: rowLines(following, table, roomy) });
         }
@@ -269,7 +272,14 @@ function tableNode(
   if (openingText > MOST_OPENING_TEXT || openingRows > groupsFirst + 1) openingRows = 1;
   // Marks for `pageBreakBefore` (see `buildReportPdf`), which is how a heading left at the foot of
   // a page is recognised: on each such group heading, and on the two rows after it.
+  //
+  // A row told to start a page says nothing about the rows before it: it is reported on its new
+  // page whether or not they fitted, which is just how a stranded heading looks. Nor does it need
+  // to. The headings are dealt with in order down the report, so when a row was given its page
+  // break, no heading above it was stranded, and the break changes nothing above itself. A heading
+  // with such a row one or two rows below it is therefore left unmarked: it is known to be in order.
   for (const heading of groupHeadings) {
+    if (startsPage.has(heading.at + 1) || startsPage.has(heading.at + 2)) continue;
     const exact = mark(body[heading.at + 1], AFTER_GROUP + heading.key) && mark(body[heading.at + 2], SECOND_AFTER_GROUP + heading.key);
     const cell = firstPrinting(body[heading.at]);
     if (!cell) continue;
@@ -277,7 +287,9 @@ function tableNode(
     cell.headlineLevel = heading.lines;
   }
   // ...and on the first row after those that open the table.
-  if (mark(body[header.length + openingRows], AFTER_OPENING + where)) markedOpenings.add(where);
+  const afterOpening = header.length + openingRows;
+  if (startsPage.has(afterOpening)) markedOpenings.set(where, 'in order');
+  else if (mark(body[afterOpening], AFTER_OPENING + where)) markedOpenings.set(where, 'marked');
   const node = {
     table: {
       // The column headings are never left at the foot of a page with no row under them, nor is a
@@ -329,6 +341,10 @@ const SECOND_AFTER_GROUP = 'second-after-group ';
 const OPENS = 'opens ';
 /** The first row after those that open a table (which are kept with its column headings). */
 const AFTER_OPENING = 'after-opening ';
+/** On a section heading that needs no check: the rows that open its table are known to have fitted under it. */
+const IN_ORDER = 'in-order';
+/** What a table could say about the rows that open it: marked for the check, or known to be in order. */
+type OpeningState = 'marked' | 'in order';
 
 /** The first cell of a row that prints something: pdfmake tells `pageBreakBefore` about no others. */
 function firstPrinting(row: Array<Record<string, unknown>> | undefined): Record<string, unknown> | undefined {
@@ -386,11 +402,13 @@ function openingLines(table: ReportTable): number {
   return groups * 2 + (first ? rowLines(first, table, roomy) : 1);
 }
 
-function headingNode(text: string, next: ReportBlock | undefined, whereNext: string, markedOpenings: ReadonlySet<string>): Record<string, unknown> {
+function headingNode(text: string, next: ReportBlock | undefined, whereNext: string, markedOpenings: ReadonlyMap<string, OpeningState>): Record<string, unknown> {
+  const opening = markedOpenings.get(whereNext);
   return {
     text: printableText(text),
-    // The second name is a mark for `pageBreakBefore`: the table this heading stands over.
-    style: markedOpenings.has(whereNext) ? ['sectionHead', OPENS + whereNext] : 'sectionHead',
+    // The second name is a mark for `pageBreakBefore`: the table this heading stands over, or that
+    // the heading is known to be in order.
+    style: opening === 'marked' ? ['sectionHead', OPENS + whereNext] : opening === 'in order' ? ['sectionHead', IN_ORDER] : 'sectionHead',
     margin: [0, 16, 0, 4],
     // Also for `pageBreakBefore`, where the table is too short to be marked.
     headlineLevel: next?.type === 'table' ? openingLines(next) : 1,
@@ -399,7 +417,7 @@ function headingNode(text: string, next: ReportBlock | undefined, whereNext: str
 
 /** The blocks of one sheet. Tables first: a heading is marked by what the table under it turned out to hold. */
 function blockNodes(blocks: ReportBlock[], pageIndex: number, breaks: GroupHeadingBreaks): Array<Record<string, unknown>> {
-  const markedOpenings = new Set<string>();
+  const markedOpenings = new Map<string, OpeningState>();
   const where = (blockIndex: number) => `${pageIndex}:${blockIndex}`;
   const tableNodes = blocks.map((block, blockIndex) => (
     block.type === 'table' ? tableNode(block, where(blockIndex), breaks, markedOpenings) : null
@@ -458,6 +476,7 @@ export function buildReportPdf(report: ReportDoc, breaks: GroupHeadingBreaks = {
       const rowUnder = ROW_PT + (node.headlineLevel ?? 1) * LINE_PT;
 
       if (marks.includes('sectionHead')) {
+        if (marks.includes(IN_ORDER)) return false;
         const table = marks.find((name) => name.startsWith(OPENS))?.slice(OPENS.length);
         return table === undefined ? roomLeft < HEADING_PT + COLUMN_HEADINGS_PT + rowUnder : !onThisPage(AFTER_OPENING + table);
       }
