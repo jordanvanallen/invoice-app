@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { focusableWithin, revealAndFocus, revealUnderWay } from './reveal';
+import { focusHeldInPlace, focusInPlace, focusableWithin, revealAndFocus, revealUnderWay } from './reveal';
 
 /** Just enough of an element for the helper: no DOM is loaded in these tests. */
 function element(tag: string, child: HTMLElement | null = null) {
@@ -50,6 +50,18 @@ describe('bringing a field into view', () => {
     const now = performance.now();
     expect(revealUnderWay(now)).toBe(true);
     expect(revealUnderWay(now + 5_000)).toBe(false);
+  });
+
+  test('can hand focus back without moving the page, and says so for a moment', () => {
+    const field = element('button');
+    focusInPlace(field);
+    expect(field.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(field.scrollIntoView).not.toHaveBeenCalled();
+    const now = performance.now();
+    // Scrolling that follows focus (the totals bar's) stands down while this is true.
+    expect(focusHeldInPlace(now)).toBe(true);
+    expect(focusHeldInPlace(now + 1_000)).toBe(false);
+    expect(() => focusInPlace(null)).not.toThrow();
   });
 
   test('finds the field inside a wrapper', () => {

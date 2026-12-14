@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { breakablePieces, withBreakableText } from './breakableText';
+import { wholeCharacters } from './breakableText';
 
 /** All the text a pdfmake node prints, in order. */
 function printed(node: unknown): string {
@@ -81,5 +82,20 @@ describe('a document whose text can all wrap', () => {
     expect(doc.content[0].margin).toEqual([0, 2, 0, 12]);
     expect(doc.content[1]).toEqual({ text: 'short' });
     expect(original.content[0].text).toBe(long);
+  });
+});
+
+describe('whole characters', () => {
+  test('keep a letter with its accents and an emoji in one piece', () => {
+    expect(wholeCharacters('ae\u0301z')).toEqual(['a', 'e\u0301', 'z']);
+    expect(wholeCharacters('a\u{1F697}b')).toEqual(['a', '\u{1F697}', 'b']);
+    expect(wholeCharacters('')).toEqual([]);
+  });
+
+  test('a long run is never cut between a letter and its accent', () => {
+    const run = `${'A'.repeat(11)}e\u0301${'B'.repeat(20)}`;
+    const pieces = breakablePieces(run);
+    expect(pieces.join('')).toBe(run);
+    expect(pieces.some((piece) => piece.startsWith('\u0301'))).toBe(false);
   });
 });

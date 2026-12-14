@@ -1,4 +1,4 @@
-import { revealUnderWay } from './reveal';
+import { focusHeldInPlace, revealUnderWay } from './reveal';
 
 /**
  * The editors pin a totals bar ("dock") to the bottom of the scrolling area.
@@ -76,7 +76,7 @@ export function dock(node: HTMLElement): { destroy(): void } {
     cancelAnimationFrame(frame);
     // After the frame: the browser has done its own scroll and an opened list is laid out.
     frame = requestAnimationFrame(() => {
-      if (revealUnderWay() || !target.isConnected) return;
+      if (revealUnderWay() || focusHeldInPlace() || !target.isConnected) return;
       const region = focusedRegion(target);
       const view = scroller.getBoundingClientRect();
       const by = scrollToClear({
@@ -95,7 +95,7 @@ export function dock(node: HTMLElement): { destroy(): void } {
   );
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
-    if (!ofThePage(target)) return;
+    if (!ofThePage(target) || focusHeldInPlace()) return;
     // Only what was reached with the keyboard or by the app: a click is on something already in view.
     if (!target.matches(':focus-visible, .revealed-focus')) return;
     keepClear(target);
@@ -105,8 +105,10 @@ export function dock(node: HTMLElement): { destroy(): void } {
     if (ofThePage(event.target) && event.target.getAttribute('aria-controls')) keepClear(event.target);
   };
   // ...and can be reopened from the keyboard (Arrow Down) with no typing and no change of focus.
+  // A closed combobox does not name its list yet, so it is known by its role; the list is
+  // looked for when the frame comes round, by which time it is there.
   const onKeydown = (event: KeyboardEvent) => {
-    if (ofThePage(event.target) && event.target.getAttribute('aria-controls')) keepClear(event.target);
+    if (ofThePage(event.target) && event.target.matches('[role="combobox"], [aria-controls]')) keepClear(event.target);
   };
   scroller.addEventListener('focusin', onFocusIn);
   scroller.addEventListener('input', onInput);

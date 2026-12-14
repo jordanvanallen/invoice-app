@@ -36,6 +36,24 @@ export function revealAndFocus(
   focusTarget.focus({ preventScroll: true });
 }
 
+let heldStillAt = -Infinity;
+
+/**
+ * Give focus back to a control without moving the page: the page is being
+ * scrolled by the person, and must not be pulled back to the control. (Other
+ * scrolling that follows focus, see ./dock, stands down for a moment too.)
+ */
+export function focusInPlace(element: HTMLElement | null | undefined): void {
+  if (!element) return;
+  heldStillAt = typeof performance === 'undefined' ? 0 : performance.now();
+  element.focus({ preventScroll: true });
+}
+
+/** True just after `focusInPlace`. */
+export function focusHeldInPlace(now: number = performance.now()): boolean {
+  return now - heldStillAt < 300;
+}
+
 /** The control to focus for a blocker: the element itself when it takes focus, else the first field inside it. */
 export function focusableWithin(element: HTMLElement | null | undefined): HTMLElement | null {
   if (!element) return null;

@@ -1,5 +1,6 @@
 import type { ReportBlock, ReportDoc, ReportRow, ReportTable } from '../report/reportDoc';
 import { assertReportDoc } from '../report/reportDoc';
+import { wholeCharacters } from './breakableText';
 
 const TEAL = '#0E7C7B';
 const MUTED = '#5A6663';
@@ -22,7 +23,8 @@ function bodyRow(reportRow: ReportRow, table: ReportTable, roomy: boolean): unkn
     cells.push({
       text,
       ...(right ? { alignment: 'right' } : {}),
-      ...(right || (roomy && staysOnOneLine(text, column, entry.colSpan)) ? { noWrap: true } : {}),
+      // An amount is never wrapped; anything long in its place may be, rather than run off the sheet.
+      ...((right && text.length <= ONE_LINE_CHARS) || (roomy && staysOnOneLine(text, column, entry.colSpan)) ? { noWrap: true } : {}),
       ...(bold ? { bold: true } : {}),
       ...(reportRow.kind === 'group' ? { fillColor: GROUP_FILL } : {}),
       ...(reportRow.kind === 'total' && table.boxed ? { color: TEAL, fontSize: 12 } : {}),
@@ -112,30 +114,49 @@ function isRoomy(table: ReportTable): boolean {
  */
 const LONGEST_CELL = 300;
 const LONGEST_ROOMY_CELL = 450;
+/** About the width of the widest letters at the body text size. */
+const WIDEST_LETTER_PT = 9;
 
 /**
- * `text` in pieces of at most `limit` characters, cut at a space wherever
- * there is one. Joined with single spaces (or with nothing, where a run with
- * no spaces had to be cut) the pieces are the text again.
+ * `text` in pieces of at most `limit` characters. A piece ends at a space
+ * when there is one in its last fifth; otherwise it is cut where it is full,
+ * between two whole characters. So every piece but the last is nearly full: a
+ * short label followed by a long reference ("Receipt: https://…") keeps the
+ * start of the reference beside it, rather than standing alone above it.
+ * Joined with single spaces where a space was cut out, and with nothing where
+ * a run was cut, the pieces are the text again.
  */
 export function textInPieces(text: string, limit: number): string[] {
   const pieces: string[] = [];
   let rest = text;
   while (rest.length > limit) {
     const space = rest.lastIndexOf(' ', limit);
-    if (space > 0) {
+    if (space >= limit * 0.8) {
       pieces.push(rest.slice(0, space));
       rest = rest.slice(space + 1);
-    } else {
-      // Never between the two halves of one character.
-      const high = rest.charCodeAt(limit - 1);
-      const cut = high >= 0xd800 && high <= 0xdbff ? limit - 1 : limit;
-      pieces.push(rest.slice(0, cut));
-      rest = rest.slice(cut);
+      continue;
     }
+    let cut = 0;
+    for (const character of wholeCharacters(rest.slice(0, limit + 16))) {
+      if (cut + character.length > limit) break;
+      cut += character.length;
+    }
+    if (cut === 0) cut = limit; // one "character" longer than a whole piece: cut it rather than loop
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
   }
   pieces.push(rest);
   return pieces;
+}
+
+/** The most text one row may hold in a cell of this column (undefined: a cell spanning columns). */
+function longestCell(column: ReportTable['columns'][number] | undefined, roomy: boolean): number {
+  if (roomy && column?.width === 'fill') return LONGEST_ROOMY_CELL;
+  // A column of a set width in points: about half a page of lines at its width, in wide letters.
+  if (typeof column?.width === 'number') {
+    return Math.min(LONGEST_CELL, Math.max(12, Math.floor(column.width / WIDEST_LETTER_PT) * 25));
+  }
+  return LONGEST_CELL;
 }
 
 /**
@@ -146,9 +167,9 @@ export function textInPieces(text: string, limit: number): string[] {
 function splitLongRow(reportRow: ReportRow, table: ReportTable, roomy: boolean): ReportRow[] {
   let columnIndex = 0;
   const pieces = reportRow.cells.map((entry) => {
-    const wide = roomy && table.columns[columnIndex]?.width === 'fill' && (entry.colSpan ?? 1) === 1;
+    const column = (entry.colSpan ?? 1) === 1 ? table.columns[columnIndex] : undefined;
     columnIndex += entry.colSpan ?? 1;
-    return textInPieces(printableText(entry.text), wide ? LONGEST_ROOMY_CELL : LONGEST_CELL);
+    return textInPieces(printableText(entry.text), longestCell(column, roomy));
   });
   const count = Math.max(1, ...pieces.map((cellPieces) => cellPieces.length));
   if (count === 1) return [reportRow];
@@ -199,7 +220,8 @@ function tableNode(table: ReportTable): Record<string, unknown> {
   }
   const node = {
     table: {
-      ...(table.showHeader ? { headerRows: 1 } : {}),
+      // The column headings are never left at the foot of a page with no row under them.
+      ...(table.showHeader ? { headerRows: 1, keepWithHeaderRows: 1 } : {}),
       dontBreakRows: true,
       widths: tableWidths(table),
       body,
@@ -224,8 +246,45 @@ function tableNode(table: ReportTable): Record<string, unknown> {
   };
 }
 
-function blockNode(block: ReportBlock): Record<string, unknown> {
-  if (block.type === 'heading') return { text: printableText(block.text), style: 'sectionHead', margin: [0, 16, 0, 4] };
+/**
+ * Room, in points, that a section heading needs beneath its top edge to be worth starting on a
+ * page: the heading, the column headings of the table under it, and that table's first row.
+ * (The column headings are kept with the first row, so without the room both go to the next
+ * page and the heading would be left behind on its own.)
+ */
+const HEADING_PT = 34;
+const COLUMN_HEADINGS_PT = 18;
+const ROW_PT = 8;
+const LINE_PT = 12;
+
+/** A generous count of the lines the first row of a table takes (never too few). */
+function firstRowLines(table: ReportTable): number {
+  const first = table.rows[0];
+  if (!first) return 1;
+  const roomy = isRoomy(table);
+  const [printedFirst] = splitLongRow(first, table, roomy);
+  let columnIndex = 0;
+  let lines = 1;
+  for (const entry of printedFirst.cells) {
+    const column = (entry.colSpan ?? 1) === 1 ? table.columns[columnIndex] : undefined;
+    columnIndex += entry.colSpan ?? 1;
+    // As few as 18 of the widest letters fit a line of the description column of a roomy table; 12 elsewhere.
+    const perLine = roomy && column?.width === 'fill' ? 18 : 12;
+    lines = Math.max(lines, Math.ceil(printableText(entry.text).length / perLine));
+  }
+  return lines;
+}
+
+function blockNode(block: ReportBlock, next?: ReportBlock): Record<string, unknown> {
+  if (block.type === 'heading') {
+    return {
+      text: printableText(block.text),
+      style: 'sectionHead',
+      margin: [0, 16, 0, 4],
+      // Carried to `pageBreakBefore` below, which is given this field and little else.
+      headlineLevel: next?.type === 'table' ? firstRowLines(next) : 1,
+    };
+  }
   if (block.type === 'note') return { text: printableText(block.text), style: 'note', margin: [0, 6, 0, 0] };
   return tableNode(block);
 }
@@ -243,13 +302,26 @@ export function buildReportPdf(report: ReportDoc): Record<string, unknown> {
     },
     { text: printableText(report.byline), color: MUTED, margin: [0, 2, 0, 0] },
     { text: printableText(report.rangeLabel), color: MUTED, fontSize: 9, margin: [0, 2, 0, 12] },
-    ...page.blocks.map(blockNode),
+    ...page.blocks.map((block, blockIndex) => blockNode(block, page.blocks[blockIndex + 1])),
   ]);
   return {
     pageSize: 'LETTER',
     pageMargins: [40, 40, 40, 50],
     defaultStyle: { fontSize: 10, color: INK },
     content,
+    // A section heading is never left at the foot of a page with nothing under it: where there is
+    // not room below it for the column headings and the first row, it starts the next page.
+    // (pdfmake cannot be asked what follows the heading on its page: for rows it has moved
+    // overleaf together, it still reports the page it first tried them on.)
+    pageBreakBefore: (node: {
+      style?: unknown;
+      headlineLevel?: number;
+      startPosition?: { pageInnerHeight: number; verticalRatio: number };
+    }) => {
+      if (node.style !== 'sectionHead' || !node.startPosition) return false;
+      const roomLeft = node.startPosition.pageInnerHeight * (1 - node.startPosition.verticalRatio);
+      return roomLeft < HEADING_PT + COLUMN_HEADINGS_PT + ROW_PT + (node.headlineLevel ?? 1) * LINE_PT;
+    },
     footer: (currentPage: number, pageCount: number) => ({
       text: `Page ${currentPage} of ${pageCount}`,
       alignment: 'right',

@@ -18,6 +18,24 @@ const LONG_RUN = /\S{25,}/gu;
 const PIECE_LENGTH = 12;
 
 /**
+ * `text` as the characters a reader sees: a letter together with the accents
+ * written after it, both halves of a surrogate pair, an emoji with its
+ * modifiers. Text is only ever cut between these.
+ */
+export function wholeCharacters(text: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    return Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (part) => part.segment);
+  }
+  // Without the segmenter: code points, each joined to the combining marks that follow it.
+  const characters: string[] = [];
+  for (const codePoint of Array.from(text)) {
+    if (characters.length > 0 && /^[\p{M}\u200d\ufe0f]$/u.test(codePoint)) characters[characters.length - 1] += codePoint;
+    else characters.push(codePoint);
+  }
+  return characters;
+}
+
+/**
  * `text` as the pieces pdfmake may break between: one piece when it holds no
  * long run. Joined together the pieces are always exactly `text`.
  */
@@ -27,7 +45,7 @@ export function breakablePieces(text: string): string[] {
   for (const match of text.matchAll(LONG_RUN)) {
     const start = match.index;
     if (start > from) pieces.push(text.slice(from, start));
-    const characters = Array.from(match[0]); // whole characters, never half of a surrogate pair
+    const characters = wholeCharacters(match[0]); // never half of a surrogate pair, nor an accent without its letter
     for (let index = 0; index < characters.length; index += PIECE_LENGTH) {
       pieces.push(characters.slice(index, index + PIECE_LENGTH).join(''));
     }

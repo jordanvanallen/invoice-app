@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildExpenseSnapshot } from '../expense/snapshot';
 import type { Settings } from '../types';
-import { expensePdfBytes, expenseSummaryPdfBytes } from './generate';
+import { expensePdfBytes, expenseSummaryPdfBytes, reportPdfBytes } from './generate';
 
 /**
  * What a reader of the finished PDF sees, by way of poppler's `pdftotext`.
@@ -105,6 +105,41 @@ describe.skipIf(!pdftotextAvailable())('the date beside a long description', () 
     expect(line).toMatch(/Jun 1, 2026\s+STARTMARK/);
     expect(line).toMatch(/7-2026\s+\$371\.23/);
     expect(text).toContain('ENDMARK');
+  });
+});
+
+describe.skipIf(!pdftotextAvailable())('a section at the foot of a page', () => {
+  function pagesOf(bytes: Uint8Array): string[][] {
+    return pdfText(bytes, '-layout').split('\f').map((page) => (
+      page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+    )).filter((lines) => lines.length > 0);
+  }
+
+  test('never leaves its heading, or its column headings, there with no row under them', async () => {
+    const stranded: string[] = [];
+    let sawTheSectionStartAPage = false;
+    // Enough different lengths of the first section for the second to fall everywhere around a page turn.
+    for (let filler = 26; filler <= 44; filler += 1) {
+      const table = (label: string, count: number) => ({
+        type: 'table' as const,
+        showHeader: true,
+        columns: [{ header: `${label} item`, width: 'fill' as const }, { header: 'Cost', width: 'fit' as const, align: 'right' as const }],
+        rows: Array.from({ length: count }, (_, index) => ({
+          kind: 'normal' as const, cells: [{ text: `${label} ${index + 1}` }, { text: '$1.00', align: 'right' as const }],
+        })),
+      });
+      const bytes = await reportPdfBytes({
+        byline: 'Review fixture', rangeLabel: 'All time',
+        pages: [{ title: 'Detail', blocks: [table('First', filler), { type: 'heading', text: 'Second section' }, table('Second', 3)] }],
+      });
+      for (const lines of pagesOf(bytes)) {
+        const last = lines[lines.length - 1];
+        if (last === 'Second section' || /^Second item\s+Cost$/.test(last)) stranded.push(`${filler} rows: page ends with "${last}"`);
+        if (lines[0] === 'Second section') sawTheSectionStartAPage = true;
+      }
+    }
+    expect(stranded).toEqual([]);
+    expect(sawTheSectionStartAPage, 'the fixture does put the section at a page turn').toBe(true);
   });
 });
 

@@ -131,7 +131,7 @@ describe('invoice approval component contracts', () => {
     // Dismissed by a resize or by its field scrolling out of sight, focus goes back to the field
     // without pulling the page back to it.
     expect(source).toContain('const hadFocus = dialogEl?.contains(document.activeElement) ?? false;');
-    expect(source).toContain('fieldEl?.focus({ preventScroll: true });');
+    expect(source).toContain('focusInPlace(fieldEl);');
     expect(source).toContain('onresize={onViewportDismiss}');
     // Any scrolling area, not only the window: the calendar follows its field while it is in sight.
     expect(source).toContain("document.addEventListener('scroll', onAnyScroll, true);");

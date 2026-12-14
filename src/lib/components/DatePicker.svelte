@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { focusInPlace } from '$lib/ui/reveal';
   import {
     calendarDialogTabStopIndices,
     calendarDateLabel,
@@ -225,7 +226,7 @@
     if (!hadFocus) return;
     await tick();
     // Without scrolling: the page is being scrolled or resized, and focus must not pull it back.
-    fieldEl?.focus({ preventScroll: true });
+    focusInPlace(fieldEl);
   }
 
   // The calendar is placed where its field was when it opened. When anything scrolls (the page's

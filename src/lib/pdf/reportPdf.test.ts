@@ -92,11 +92,30 @@ describe('rows in report PDFs', () => {
 describe('long text cut into pieces', () => {
   test('is cut at spaces, and the pieces join back into the text', () => {
     const text = 'one two three four five six seven eight nine ten';
-    const pieces = textInPieces(text, 12);
-    expect(pieces.every((piece) => piece.length <= 12)).toBe(true);
+    const pieces = textInPieces(text, 20);
+    expect(pieces).toEqual(['one two three four', 'five six seven eight', 'nine ten']);
     expect(pieces.join(' ')).toBe(text);
     expect(textInPieces('short', 12)).toEqual(['short']);
     expect(textInPieces('', 12)).toEqual(['']);
+  });
+
+  test('a short label is not left on its own above a long reference', () => {
+    // Cut at the only space, "Receipt:" stood alone beside the amount and the whole link began in the
+    // row below, which could be the next page.
+    const link = `https://receipts.example.com/${'a1b2c3d4e5'.repeat(60)}`;
+    const [first, second] = textInPieces(`Receipt: ${link}`, 450);
+    expect(first.length).toBe(450);
+    expect(first.startsWith('Receipt: https://receipts.example.com/')).toBe(true);
+    expect(first + second).toBe(`Receipt: ${link}`);
+  });
+
+  test('an accent is never cut from its letter', () => {
+    const accented = 'e\u0301'; // e followed by a combining acute accent
+    const text = `${'x'.repeat(9)}${accented}${'y'.repeat(9)}`;
+    const pieces = textInPieces(text, 10);
+    expect(pieces.join('')).toBe(text);
+    expect(pieces[0]).toBe('x'.repeat(9)); // not "xxxxxxxxxe" with the accent starting the next piece
+    expect(pieces[1].startsWith(accented)).toBe(true);
   });
 
   test('a run with no spaces is cut where it must be, never through one character', () => {
@@ -104,6 +123,40 @@ describe('long text cut into pieces', () => {
     const pieces = textInPieces(`${'x'.repeat(9)}\u{1F697}${'y'.repeat(5)}`, 10);
     expect(pieces.join('')).toBe(`${'x'.repeat(9)}\u{1F697}${'y'.repeat(5)}`);
     expect(pieces[0]).toBe('x'.repeat(9));
+  });
+});
+
+describe('headings in report PDFs', () => {
+  test('column headings are kept with the first row under them', () => {
+    const [table] = tables(buildReportPdf(reportWith('Four winter tires')));
+    expect(table).toMatchObject({ headerRows: 1, keepWithHeaderRows: 1 });
+  });
+
+  test('a section heading starts the next page when there is no room under it for a first row', () => {
+    const report = reportWith('Four winter tires');
+    report.pages[0].blocks.unshift({ type: 'heading', text: 'Vehicle expenses' });
+    const doc = buildReportPdf(report) as {
+      content: Array<Record<string, unknown>>;
+      pageBreakBefore(node: unknown): boolean;
+    };
+    const heading = doc.content.find((node) => node.style === 'sectionHead')!;
+    const at = (verticalRatio: number) => ({ ...heading, startPosition: { pageInnerHeight: 702, verticalRatio } });
+    expect(doc.pageBreakBefore(at(0.5))).toBe(false);
+    expect(doc.pageBreakBefore(at(0.85))).toBe(false); // about 105 points left: room for all three
+    expect(doc.pageBreakBefore(at(0.93))).toBe(true); // about 49 points left: the heading alone would stay
+    // Nothing but a section heading is ever moved.
+    expect(doc.pageBreakBefore({ text: 'Fuel', startPosition: { pageInnerHeight: 702, verticalRatio: 0.99 } })).toBe(false);
+  });
+
+  test('a heading over a table that opens with a long row asks for the room that row needs', () => {
+    const short = reportWith('Four winter tires');
+    const long = reportWith('Brake work. '.repeat(35));
+    for (const report of [short, long]) report.pages[0].blocks.unshift({ type: 'heading', text: 'Vehicle expenses' });
+    const level = (report: ReportDoc) => (
+      (buildReportPdf(report).content as Array<Record<string, unknown>>).find((node) => node.style === 'sectionHead')!.headlineLevel as number
+    );
+    expect(level(short)).toBe(1);
+    expect(level(long)).toBeGreaterThan(20);
   });
 });
 
@@ -154,6 +207,18 @@ describe('columns as wide as their contents', () => {
     expect(row[0].noWrap).toBeUndefined();
     // ...and its description is continued sooner: the column may be narrower there.
     expect((built.body as unknown[]).length).toBe(3);
+  });
+
+  test('an amount is never wrapped, but long text in its place can be', () => {
+    const amountOf = (amount: string) => {
+      const report = reportWith('Tires');
+      const table = report.pages[0].blocks[0];
+      if (table.type !== 'table') throw new Error('fixture');
+      table.rows[0].cells[1].text = amount;
+      return (tables(buildReportPdf(report))[0].body as Array<Array<Record<string, unknown>>>)[1][1];
+    };
+    expect(amountOf('$1,234,567.89').noWrap).toBe(true);
+    expect(amountOf('See the attached statement for this amount').noWrap).toBeUndefined();
   });
 
   test('long text in a narrow column is continued too', () => {

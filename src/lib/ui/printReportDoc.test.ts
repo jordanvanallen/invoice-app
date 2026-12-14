@@ -55,6 +55,7 @@ function routes(overrides: Partial<PrintRoutes> = {}): { routes: PrintRoutes; ca
       printElement: async (printed) => {
         calls.push(`print ${shown(printed)}`);
       },
+      painted: async () => {},
       ...overrides,
     },
   };
@@ -114,6 +115,18 @@ describe('printing a report', () => {
     });
     expect(await printReport(job(onScreen), noViewer)).toBe('webview');
     expect(calls).toEqual(['print 2026 full detail']);
+  });
+
+  test('the note about the PDF viewer is withdrawn, and gone from the screen, before the print window opens', async () => {
+    const order: string[] = [];
+    const { routes: noViewer } = routes({
+      openPdf: async () => { throw new Error('no viewer'); },
+      painted: async () => { order.push('screen updated'); },
+      printElement: async () => { order.push('print window'); },
+    });
+    await printReport({ ...job(), openingAsPdf: () => order.push('note shown'), notOpeningAsPdf: () => order.push('note withdrawn') }, noViewer);
+    // The print window holds the page still while it is open; the note must not sit under it.
+    expect(order).toEqual(['note shown', 'note withdrawn', 'screen updated', 'print window']);
   });
 
   test('when the app’s own print is refused as well, the failure is reported', async () => {

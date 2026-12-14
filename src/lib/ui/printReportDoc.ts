@@ -34,6 +34,8 @@ export interface PrintRoutes {
   /** Write the PDF somewhere temporary and open it in the system's PDF viewer. */
   openPdf(bytes: Uint8Array, fileName: string): Promise<void>;
   printElement(element: HTMLElement): Promise<void>;
+  /** Resolves once what the page has just changed is on screen. */
+  painted(): Promise<void>;
 }
 
 /**
@@ -69,6 +71,10 @@ const appRoutes: PrintRoutes = {
   // The PDF travels as the request's body, not as a list of numbers: a long report is megabytes.
   openPdf: (bytes, fileName) => invoke('open_pdf_for_printing', bytes, { headers: { 'file-name': fileName } }),
   printElement: (element) => printElement(element),
+  painted: () => new Promise((resolve) => {
+    if (typeof requestAnimationFrame === 'undefined') resolve();
+    else requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }),
 };
 
 /**
@@ -96,6 +102,8 @@ export async function printReport(job: PrintJob, routes: PrintRoutes = appRoutes
     // Fall through to the app's own print.
   }
   job.notOpeningAsPdf?.();
+  // The print window holds the page still while it is open: let the note go from the screen first.
+  await routes.painted();
   await routes.printElement(asAsked);
   return 'webview';
 }
