@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { buildReportPdf, printableText } from './reportPdf';
+import { buildReportPdf, printableText, textInPieces } from './reportPdf';
 import type { ReportDoc } from '../report/reportDoc';
 
 function reportWith(description: string): ReportDoc {
@@ -32,17 +32,78 @@ function tables(node: unknown, found: Array<Record<string, unknown>> = []): Arra
   return found;
 }
 
+/** Every node that holds a table, with the layout beside it. */
+function tablesWithLayout(node: unknown, found: Array<Record<string, unknown>> = []): Array<Record<string, unknown>> {
+  if (Array.isArray(node)) node.forEach((entry) => tablesWithLayout(entry, found));
+  else if (node && typeof node === 'object') {
+    const record = node as Record<string, unknown>;
+    if (record.table) found.push(record);
+    Object.values(record).forEach((value) => tablesWithLayout(value, found));
+  }
+  return found;
+}
+
 describe('rows in report PDFs', () => {
   test('are kept whole on a page', () => {
     const [table] = tables(buildReportPdf(reportWith('Four winter tires')));
     expect(table.dontBreakRows).toBe(true);
   });
 
-  test('may continue onto the next page when one is long enough to outgrow a page', () => {
+  test('text too long for one row is continued in rows of its own, each still kept whole', () => {
     // pdfmake leaves out a row it must keep whole but cannot fit on a page,
-    // which silently dropped the expense from the accountant's PDF.
-    const [table] = tables(buildReportPdf(reportWith('Brake work. '.repeat(100))));
-    expect(table.dontBreakRows).toBe(false);
+    // which silently dropped the expense from the accountant's PDF. Letting
+    // rows break instead split ordinary rows in the same table across pages.
+    const description = 'Brake work. '.repeat(100).trim();
+    const [table] = tables(buildReportPdf(reportWith(description)));
+    const rows = (table.body as Array<Array<{ text: string }>>).slice(1); // without the heading row
+    expect(table.dontBreakRows).toBe(true);
+    expect(rows.length).toBeGreaterThan(2);
+    for (const [text] of rows) expect(text.text.length).toBeLessThanOrEqual(450);
+    // Nothing lost and nothing repeated: the pieces are the description.
+    expect(rows.map(([text]) => text.text).join(' ')).toBe(description);
+    // The amount is printed once, beside the start of the text.
+    expect(rows.map(([, amount]) => amount.text)).toEqual(['$10.00', ...rows.slice(1).map(() => '')]);
+  });
+
+  test('a continuation row is not ruled off or spaced from the row it continues', () => {
+    const report = reportWith('Brake work. '.repeat(100).trim());
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    table.rows.push({ kind: 'normal', cells: [{ text: 'Car wash' }, { text: '$22.00', align: 'right' }] });
+    const [built] = tables(buildReportPdf(report)) as Array<Record<string, unknown>>;
+    const body = built.body as unknown[];
+    const node = { table: { body, widths: built.widths as unknown[], headerRows: 1 } };
+    const layout = tablesWithLayout(buildReportPdf(report))[0].layout as Record<string, (index: number, node: unknown) => number>;
+    const last = body.length - 1; // "Car wash", an ordinary row after the continued one
+    expect(layout.hLineWidth(1, node)).toBe(2); // under the headings, as always
+    expect(layout.hLineWidth(2, node)).toBe(0); // inside the long text
+    expect(layout.paddingTop(2, node)).toBe(0);
+    expect(layout.paddingBottom(1, node)).toBe(0);
+    expect(layout.hLineWidth(last, node)).toBe(1); // between the long text and the next expense
+    expect(layout.paddingTop(last, node)).toBe(2);
+    expect(layout.paddingBottom(last - 1, node)).toBe(2);
+  });
+
+  test('a table with no long text is laid out by pdfmake exactly as before', () => {
+    expect(tablesWithLayout(buildReportPdf(reportWith('Four winter tires')))[0].layout).toBe('lightHorizontalLines');
+  });
+});
+
+describe('long text cut into pieces', () => {
+  test('is cut at spaces, and the pieces join back into the text', () => {
+    const text = 'one two three four five six seven eight nine ten';
+    const pieces = textInPieces(text, 12);
+    expect(pieces.every((piece) => piece.length <= 12)).toBe(true);
+    expect(pieces.join(' ')).toBe(text);
+    expect(textInPieces('short', 12)).toEqual(['short']);
+    expect(textInPieces('', 12)).toEqual(['']);
+  });
+
+  test('a run with no spaces is cut where it must be, never through one character', () => {
+    expect(textInPieces('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 10)).toEqual(['ABCDEFGHIJ', 'KLMNOPQRST', 'UVWXYZ']);
+    const pieces = textInPieces(`${'x'.repeat(9)}\u{1F697}${'y'.repeat(5)}`, 10);
+    expect(pieces.join('')).toBe(`${'x'.repeat(9)}\u{1F697}${'y'.repeat(5)}`);
+    expect(pieces[0]).toBe('x'.repeat(9));
   });
 });
 
@@ -75,9 +136,10 @@ describe('columns as wide as their contents', () => {
     expect(table.dontBreakRows).toBe(true);
   });
 
-  test('a very long description still lets rows continue onto the next page', () => {
+  test('a longer one is continued in a second row', () => {
     const [table] = tables(buildReportPdf(expenseList('Brake work. '.repeat(40)))); // about 480 characters
-    expect(table.dontBreakRows).toBe(false);
+    expect(table.dontBreakRows).toBe(true);
+    expect((table.body as unknown[]).length).toBe(3); // headings, the row, its continuation
   });
 
   test('a table whose narrow columns are not all short is laid out as it always was', () => {
@@ -90,12 +152,16 @@ describe('columns as wide as their contents', () => {
     const [built] = tables(buildReportPdf(report));
     const [, row] = built.body as Array<Array<Record<string, unknown>>>;
     expect(row[0].noWrap).toBeUndefined();
-    expect(built.dontBreakRows).toBe(false);
+    // ...and its description is continued sooner: the column may be narrower there.
+    expect((built.body as unknown[]).length).toBe(3);
   });
 
-  test('long text in a narrow column does: it could outgrow a page', () => {
+  test('long text in a narrow column is continued too', () => {
     const [table] = tables(buildReportPdf(expenseList('Tires', 'Reference '.repeat(35))));
-    expect(table.dontBreakRows).toBe(false);
+    const rows = (table.body as Array<Array<{ text: string }>>).slice(1);
+    expect(rows.length).toBe(2);
+    expect(rows.map(([date]) => date.text).join(' ')).toBe('Reference '.repeat(35).trim());
+    expect(rows.map(([, description]) => description.text)).toEqual(['Tires', '']);
   });
 });
 

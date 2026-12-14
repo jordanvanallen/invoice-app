@@ -48,10 +48,10 @@
   label { font-size: var(--fs-sm); font-weight: 600; color: var(--text-secondary); }
   input {
     height: var(--input-h); padding: 0 14px; font-size: var(--fs-base);
-    border: 1px solid var(--border); border-radius: var(--r-sm);
+    border: 1px solid var(--border-strong); border-radius: var(--r-sm);
     background: var(--bg-surface); color: var(--text-primary);
   }
-  input:hover { border-color: var(--border-strong); }
+  input:hover { border-color: var(--text-muted); }
   input.warn { border-color: var(--amber-600); border-left-width: 3px; }
   .helper { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
   .warn-text { margin: 0; font-size: var(--fs-sm); color: var(--amber-600); }

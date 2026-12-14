@@ -2,14 +2,15 @@
   let { status, invoiceNumber = '' }:
     { status: 'draft' | 'finalized' | 'void'; invoiceNumber?: string } = $props();
 
-  const text = $derived(
+  // The number is kept in one piece: "#90-2026" otherwise breaks after its hyphen.
+  const lead = $derived(
     status === 'draft' ? 'DRAFT — not sent yet, you can still edit'
-    : status === 'finalized' ? `FINALIZED · Invoice #${invoiceNumber}`
-    : `VOID #${invoiceNumber}`,
+    : status === 'finalized' ? 'FINALIZED · Invoice'
+    : 'VOID',
   );
 </script>
 
-<span class="pill {status}">{text}</span>
+<span class="pill {status}"><span>{lead}{#if status !== 'draft'}{' '}<span class="nw">#{invoiceNumber}</span>{/if}</span></span>
 
 <style>
   /* Grows with the text size, and never shrinks to a column of single words: it keeps its own

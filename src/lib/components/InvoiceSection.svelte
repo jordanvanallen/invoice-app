@@ -137,9 +137,6 @@
     {@const warns = rowWarnings(row)}
     {@const approvalComplete = hasCompleteMileageApproval(row)}
     {@const approvalText = mileageApprovalText(row)}
-    {@const approvalSummary = approvalText
-      ? `Approved by ${row.mileageApproverName.trim()} · ${formatIsoDate(row.mileageApprovalDate)}`
-      : ''}
     {@const approverInvalid = row.mileageCents > 0
       && (row.mileageApproverId === null || !row.mileageApproverName.trim())}
     {@const approvalDateInvalid = row.mileageCents > 0
@@ -201,7 +198,7 @@
               aria-controls="mileage-approval-{row.uid}"
               onclick={() => (row.approvalCollapsed = !row.approvalCollapsed)}
             >
-              <span>{approvalSummary}</span>
+              <span>Approved by {row.mileageApproverName.trim()} · <span class="nw">{formatIsoDate(row.mileageApprovalDate)}</span></span>
               <span class="approval-action">{row.approvalCollapsed ? 'Edit approval' : 'Collapse approval'}</span>
             </button>
           {:else}
@@ -258,11 +255,11 @@
 <style>
   .card { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: visible; container-type: inline-size; }
   .card:focus-within { position: relative; z-index: 30; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-3) var(--sp-4); border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-4); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); border-radius: calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px) 0 0; }
   .completed header { background: var(--accent-tint); }
   .noshow header { background: var(--amber-50); }
   h2 { font-size: var(--fs-lg); font-weight: 600; margin: 0; }
-  .meta { color: var(--text-secondary); font-weight: 600; }
+  .meta { color: var(--text-secondary); font-weight: 600; white-space: nowrap; }
   /* Both sections share the same eight fields (mileage applies to all rows).
      How they are laid out depends on how much room the card has FOR THE TEXT SIZE IN USE: the
      container queries below are in em, which a container query measures against the card's own

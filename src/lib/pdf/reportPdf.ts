@@ -94,31 +94,89 @@ function isRoomy(table: ReportTable): boolean {
 }
 
 /**
- * Rows are normally kept whole on a page. pdfmake cannot place a row taller
- * than a page that way and leaves it out of the PDF altogether, while its
- * amount stays in the totals. So a table holding text long enough to risk that
- * lets its rows continue onto the next page instead. Text is laid out as one
+ * Rows are always kept whole on a page: a row that starts at the foot of one
+ * page and carries on overleaf leaves its date and amount behind.
+ *
+ * pdfmake cannot place a row taller than a page that way, and leaves it out of
+ * the PDF altogether while its amount stays in the totals. So no row is
+ * allowed to grow that tall: text too long for one row is continued in rows
+ * of its own underneath (see `splitLongRow`), each short enough to be kept
+ * whole, and a page can turn between any two of them. Text is laid out as one
  * run of words that can always wrap (see `printableText` and
  * `withBreakableText`), so its length bounds its height: 300 characters stay
  * under half a page even in a column only twelve characters wide.
  *
  * In a roomy table (see `isRoomy`) the column that takes the space left over
  * is at least a quarter of the page wide. Even set in the widest letters, one
- * word to a line, 450 characters there stay under a page, so an ordinary long
- * description does not cost the whole table its unbroken rows.
+ * word to a line, 450 characters there stay under a page.
  */
-const LONGEST_UNBROKEN_CELL = 300;
-const LONGEST_UNBROKEN_ROOMY_CELL = 450;
+const LONGEST_CELL = 300;
+const LONGEST_ROOMY_CELL = 450;
 
-function hasVeryLongCell(table: ReportTable, roomy: boolean): boolean {
-  return table.rows.some((reportRow) => {
-    let columnIndex = 0;
-    return reportRow.cells.some((entry) => {
-      const wide = roomy && table.columns[columnIndex]?.width === 'fill' && (entry.colSpan ?? 1) === 1;
-      columnIndex += entry.colSpan ?? 1;
-      return printableText(entry.text).length > (wide ? LONGEST_UNBROKEN_ROOMY_CELL : LONGEST_UNBROKEN_CELL);
-    });
+/**
+ * `text` in pieces of at most `limit` characters, cut at a space wherever
+ * there is one. Joined with single spaces (or with nothing, where a run with
+ * no spaces had to be cut) the pieces are the text again.
+ */
+export function textInPieces(text: string, limit: number): string[] {
+  const pieces: string[] = [];
+  let rest = text;
+  while (rest.length > limit) {
+    const space = rest.lastIndexOf(' ', limit);
+    if (space > 0) {
+      pieces.push(rest.slice(0, space));
+      rest = rest.slice(space + 1);
+    } else {
+      // Never between the two halves of one character.
+      const high = rest.charCodeAt(limit - 1);
+      const cut = high >= 0xd800 && high <= 0xdbff ? limit - 1 : limit;
+      pieces.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+  }
+  pieces.push(rest);
+  return pieces;
+}
+
+/**
+ * One report row as the rows it is printed in: itself, or, when a cell holds
+ * more text than a row may, a first row with the start of that text and
+ * continuation rows with the rest, their other cells empty.
+ */
+function splitLongRow(reportRow: ReportRow, table: ReportTable, roomy: boolean): ReportRow[] {
+  let columnIndex = 0;
+  const pieces = reportRow.cells.map((entry) => {
+    const wide = roomy && table.columns[columnIndex]?.width === 'fill' && (entry.colSpan ?? 1) === 1;
+    columnIndex += entry.colSpan ?? 1;
+    return textInPieces(printableText(entry.text), wide ? LONGEST_ROOMY_CELL : LONGEST_CELL);
   });
+  const count = Math.max(1, ...pieces.map((cellPieces) => cellPieces.length));
+  if (count === 1) return [reportRow];
+  return Array.from({ length: count }, (_, part) => ({
+    ...reportRow,
+    cells: reportRow.cells.map((entry, cellIndex) => ({ ...entry, text: pieces[cellIndex][part] ?? '' })),
+  }));
+}
+
+/**
+ * pdfmake's own `lightHorizontalLines`, except that a continuation row is not
+ * ruled off or spaced from the row it continues: the text reads straight on.
+ * `continued` holds the positions, in the table body, of the continuation rows.
+ */
+function linesExceptWithin(continued: ReadonlySet<number>): Record<string, unknown> {
+  type TableNode = { table: { body: unknown[]; widths: unknown[]; headerRows?: number } };
+  return {
+    hLineWidth(line: number, node: TableNode) {
+      if (line === 0 || line === node.table.body.length || continued.has(line)) return 0;
+      return line === node.table.headerRows ? 2 : 1;
+    },
+    vLineWidth: () => 0,
+    hLineColor: (line: number) => (line === 1 ? 'black' : '#aaa'),
+    paddingLeft: (column: number) => (column === 0 ? 0 : 8),
+    paddingRight: (column: number, node: TableNode) => (column === node.table.widths.length - 1 ? 0 : 8),
+    paddingTop: (rowIndex: number) => (continued.has(rowIndex) ? 0 : 2),
+    paddingBottom: (rowIndex: number) => (continued.has(rowIndex + 1) ? 0 : 2),
+  };
 }
 
 function tableNode(table: ReportTable): Record<string, unknown> {
@@ -131,14 +189,23 @@ function tableNode(table: ReportTable): Record<string, unknown> {
         ...(roomy && staysOnOneLine(printableText(column.header), column) ? { noWrap: true } : {}),
       }))]
     : [];
+  const body: unknown[][] = [...header];
+  const continued = new Set<number>();
+  for (const reportRow of table.rows) {
+    splitLongRow(reportRow, table, roomy).forEach((part, index) => {
+      if (index > 0) continued.add(body.length);
+      body.push(bodyRow(part, table, roomy));
+    });
+  }
   const node = {
     table: {
       ...(table.showHeader ? { headerRows: 1 } : {}),
-      dontBreakRows: !hasVeryLongCell(table, roomy),
+      dontBreakRows: true,
       widths: tableWidths(table),
-      body: [...header, ...table.rows.map((reportRow) => bodyRow(reportRow, table, roomy))],
+      body,
     },
-    layout: table.boxed ? 'noBorders' : 'lightHorizontalLines',
+    // The built-in layout wherever it will do, so that those tables come out exactly as before.
+    layout: table.boxed ? 'noBorders' : continued.size > 0 ? linesExceptWithin(continued) : 'lightHorizontalLines',
   };
   if (!table.boxed) return node;
   return {
