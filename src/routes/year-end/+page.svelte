@@ -18,7 +18,8 @@
   import { showSaveToast } from '$lib/stores/toast';
   import { toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
-  import { clearPrintRoot, printElement } from '$lib/ui/printReport';
+  import { clearPrintRoot } from '$lib/ui/printReport';
+  import { openedAsPdfNote, printReport } from '$lib/ui/printReportDoc';
   import { isPrintShortcut } from '$lib/ui/printShortcut';
   import '$lib/styles/history.css';
 
@@ -32,13 +33,21 @@
   let input = $state<YearEndInput | null>(null);
   let options = $state<YearEndOptions>({ ...YEAR_END_FULL_DETAIL });
   let saving = $state(false);
+  let printing = $state(false);
   let actionError = $state('');
+  /** Where the printout went, when it opened in the PDF viewer rather than in a print window. */
+  let printNote = $state('');
   let paper = $state<HTMLElement>();
   const requests = createLatestRequestGate();
 
   const report = $derived(input ? buildYearEndReport(input, options) : null);
   // While another year is loading, the report on screen is still the previous year's: not to be printed or saved.
   const reportReady = $derived(report !== null && loadState === 'ready');
+  // The note is about the report as it was printed: it goes once the report changes.
+  $effect(() => {
+    void report;
+    printNote = '';
+  });
   const missing = $derived(input?.missingInvoiceSeqs ?? []);
   const untypedCount = $derived(input?.expenses.untypedCount ?? 0);
   const nothingRecorded = $derived(
@@ -97,12 +106,21 @@
   }
 
   async function print(): Promise<void> {
+    if (!paper || !report || !input || !reportReady || printing) return;
     actionError = '';
-    if (!paper || !reportReady) return;
+    printNote = '';
+    printing = true;
     try {
-      await printElement(paper);
+      const printedAs = await printReport({
+        element: paper,
+        report,
+        fileName: `Year-End-Report-${input.year}.pdf`,
+      });
+      if (printedAs === 'pdf') printNote = openedAsPdfNote(navigator.userAgent);
     } catch (error) {
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;
+    } finally {
+      printing = false;
     }
   }
 
@@ -110,6 +128,7 @@
     if (!report || !input || !reportReady || saving) return;
     saving = true;
     actionError = '';
+    printNote = '';
     try {
       showSaveToast(await saveYearEndPdf(report, input.year));
     } catch (error) {
@@ -145,7 +164,9 @@
         onclick={() => usePreset(YEAR_END_FULL_DETAIL)}>Full detail</button>
     </div>
     <div class="actions">
-      <button type="button" class="secondary" disabled={!reportReady} onclick={print}>Print</button>
+      <button type="button" class="secondary" disabled={!reportReady || printing} onclick={print}>
+        {printing ? 'Preparing…' : 'Print'}
+      </button>
       <button type="button" class="primary" disabled={!reportReady || saving} onclick={downloadPdf}>
         {saving ? 'Saving…' : 'Download PDF'}
       </button>
@@ -160,6 +181,7 @@
 </fieldset>
 
 {#if actionError}<p class="history-error" role="alert">{actionError}</p>{/if}
+<div role="status">{#if printNote}<p class="history-status print-note">{printNote}</p>{/if}</div>
 
 {#if loadState === 'error'}
   <div class="history-empty">
@@ -215,6 +237,7 @@
   .checks input { width: 22px; height: 22px; accent-color: var(--accent-fill); }
   .notice { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap; margin: 0 0 var(--sp-4); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--accent-tint); color: var(--text-secondary); }
   .notice.warn { background: var(--amber-50); border-color: var(--amber-600); color: var(--text-primary); }
+  .print-note { margin: 0 0 var(--sp-4); }
   .stage { padding: var(--sp-6); border-radius: var(--r-md); background: var(--bg-sunken); }
   .stage[aria-busy='true'] { opacity: .6; }
   @media (max-width: 900px) {

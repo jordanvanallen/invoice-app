@@ -35,7 +35,8 @@
   import { showSaveToast } from '$lib/stores/toast';
   import { defaultInvoicePeriod, toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
-  import { clearPrintRoot, printElement } from '$lib/ui/printReport';
+  import { clearPrintRoot } from '$lib/ui/printReport';
+  import { openedAsPdfNote, printReport } from '$lib/ui/printReportDoc';
   import { isPrintShortcut } from '$lib/ui/printShortcut';
   import { formatIsoDate } from '$lib/validation';
   import '$lib/styles/history.css';
@@ -75,6 +76,9 @@
   let summaryRevision = $state(0);
   let businessName = $state('My business');
   let summaryPaper = $state<HTMLElement>();
+  let printing = $state(false);
+  /** Where the printout went, when it opened in the PDF viewer rather than in a print window. */
+  let printNote = $state('');
   const summaryRequests = createLatestRequestGate();
   const currentYear = new Date().getFullYear();
   const searchLifecycle = createHistorySearchLifecycle<ExpenseListItem>((snapshot) => {
@@ -204,14 +208,30 @@
   }
 
   async function printSummary(): Promise<void> {
+    const current = resolution;
+    if (!summaryPaper || !summaryDoc || current.kind === 'invalid' || printing) return;
     actionError = '';
-    if (!summaryPaper) return;
+    printNote = '';
+    printing = true;
     try {
-      await printElement(summaryPaper);
+      const printedAs = await printReport({
+        element: summaryPaper,
+        report: summaryDoc,
+        fileName: summaryFileName(current.range),
+      });
+      if (printedAs === 'pdf') printNote = openedAsPdfNote(navigator.userAgent);
     } catch (error) {
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;
+    } finally {
+      printing = false;
     }
   }
+
+  // The note is about the breakdown as it was printed: it goes once the breakdown changes.
+  $effect(() => {
+    void summaryDoc;
+    printNote = '';
+  });
 
   async function executeSearch(value: string): Promise<void> {
     await searchLifecycle.run(async () => searchExpenses(await getDb(), value));
@@ -317,16 +337,17 @@
     }, fileName));
   }
 
+  function summaryFileName(range: ClosedDateRange | null): string {
+    return range ? `Expense-Summary-${range.start}_to_${range.end}.pdf` : 'Expense-Summary-All-Time.pdf';
+  }
+
   function exportRange(): Promise<void> {
     return runAction('range-export', async () => {
       const resolution = resolveHistoryRange(rangeStart, rangeEnd);
       if (resolution.kind === 'invalid') return;
       const range = resolution.range ? Object.freeze({ ...resolution.range }) : null;
       const rangeLabel = historyRangeLabel(range);
-      const fileName = range
-        ? `Expense-Summary-${range.start}_to_${range.end}.pdf`
-        : 'Expense-Summary-All-Time.pdf';
-      await saveExpenseRangeSummary(range, rangeLabel, fileName);
+      await saveExpenseRangeSummary(range, rangeLabel, summaryFileName(range));
     });
   }
 
@@ -505,8 +526,11 @@
       </table>
       <footer class="history-breakdown-foot">
         <span>The summary PDF and the printout show this same level of detail.</span>
-        <button type="button" class="history-export" disabled={!summaryDoc} onclick={printSummary}>Print</button>
+        <button type="button" class="history-export" disabled={!summaryDoc || printing} onclick={printSummary}>
+          {printing ? 'Preparing…' : 'Print'}
+        </button>
       </footer>
+      <div class="history-print-note" role="status">{#if printNote}<p>{printNote}</p>{/if}</div>
     </section>
   {/if}
 

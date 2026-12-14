@@ -220,6 +220,8 @@
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
+.history-print-note p { margin: 0; padding: 0 var(--sp-4) var(--sp-3); color: var(--text-secondary); font-size: var(--fs-sm); }
+
 
 .history-head-actions { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
 .history-number-static { cursor: default; }

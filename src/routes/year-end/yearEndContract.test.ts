@@ -9,7 +9,8 @@ describe('year-end report route', () => {
   test('previews, prints, and saves one and the same report', () => {
     expect(page).toContain('const report = $derived(input ? buildYearEndReport(input, options) : null);');
     expect(page).toContain('<ReportPaper doc={report} bind:element={paper} />');
-    expect(page).toContain('printElement(paper)');
+    // Print gets the element on screen and the model the PDF is built from: the same report either way.
+    expect(page).toContain('element: paper,\n        report,\n        fileName: `Year-End-Report-${input.year}.pdf`,');
     expect(page).toContain('saveYearEndPdf(report, input.year)');
   });
 
@@ -23,7 +24,7 @@ describe('year-end report route', () => {
   test('offers both presets and every optional part', () => {
     for (const text of [
       'Summary only', 'Full detail', 'List every invoice', 'Income by client',
-      'List every expense', 'Kilometres driven', 'Download PDF', '>Print</button>',
+      'List every expense', 'Kilometres driven', 'Download PDF', "{printing ? 'Preparing…' : 'Print'}",
     ]) {
       expect(page).toContain(text);
     }
@@ -92,7 +93,9 @@ describe('earlier invoices and expense types in the history routes', () => {
     expect(page).toContain('    const chosenLevel = level;\n    const [summary, settings] = await Promise.all([');
     expect(page).toContain('      level: chosenLevel,\n    }, fileName));');
     expect(page).toContain('        level,\n      })');
-    expect(page).toContain('printElement(summaryPaper)');
+    expect(page).toContain('element: summaryPaper,\n        report: summaryDoc,\n        fileName: summaryFileName(current.range),');
+    // The printout and the exported PDF carry the same file name for the same range.
+    expect(page).toContain('await saveExpenseRangeSummary(range, rangeLabel, summaryFileName(range));');
     expect(page).toContain('href="/expense-types/assign"');
   });
 

@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod backup;
 mod database;
+mod print;
 mod restore;
 
 #[tauri::command]
@@ -33,7 +34,8 @@ pub fn run() {
             restore::begin_restore_at_startup,
             restore::confirm_restore,
             restore::reject_restore,
-            restore::cancel_staged_restore
+            restore::cancel_staged_restore,
+            print::open_pdf_for_printing
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
