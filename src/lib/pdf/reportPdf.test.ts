@@ -118,6 +118,20 @@ describe('long text cut into pieces', () => {
     expect(pieces[1].startsWith(accented)).toBe(true);
   });
 
+  test('a space with an accent written on it is not where the text is cut', () => {
+    const text = `${'x'.repeat(9)} \u0301${'y'.repeat(6)}`;
+    const pieces = textInPieces(text, 10);
+    expect(pieces.some((piece) => piece.startsWith('\u0301'))).toBe(false);
+    expect(pieces.join('')).toBe(text);
+  });
+
+  test('a letter piled with more marks than a piece holds is kept in one piece', () => {
+    const pile = `e${'\u0301'.repeat(14)}`;
+    const pieces = textInPieces(`abc${pile}def`, 10);
+    expect(pieces).toContain(pile);
+    expect(pieces.join('')).toBe(`abc${pile}def`);
+  });
+
   test('a run with no spaces is cut where it must be, never through one character', () => {
     expect(textInPieces('ABCDEFGHIJKLMNOPQRSTUVWXYZ', 10)).toEqual(['ABCDEFGHIJ', 'KLMNOPQRST', 'UVWXYZ']);
     const pieces = textInPieces(`${'x'.repeat(9)}\u{1F697}${'y'.repeat(5)}`, 10);
@@ -175,7 +189,7 @@ describe('headings in report PDFs', () => {
       return headingOf(buildReportPdf(report) as unknown as BreakBefore).headlineLevel as number;
     };
     expect(level('Four winter tires')).toBe(1);
-    expect(level('Brake work. '.repeat(35))).toBeGreaterThan(20);
+    expect(level('Brake work. '.repeat(35))).toBeGreaterThan(5);
   });
 });
 
@@ -197,6 +211,17 @@ describe('group headings in report PDFs', () => {
     expect(table).toMatchObject({ headerRows: 1, keepWithHeaderRows: 2 });
     // It needs no mark: pdfmake keeps those rows together itself.
     expect(body(buildReportPdf(grouped()))[1][0].style).toBeUndefined();
+  });
+
+  test('one that opens a table with a great deal of text is not kept with the first row under it', () => {
+    // Column headings, every continuation of the name and the first expense, kept together, were
+    // taller than a page: pdfmake left the expense out of the PDF while its amount stayed in the total.
+    const report = grouped();
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    table.rows[0].cells[0].text = 'Fuel and everything to do with it. '.repeat(90);
+    const [built] = tables(buildReportPdf(report));
+    expect(built).toMatchObject({ headerRows: 1, keepWithHeaderRows: 1 });
   });
 
   test('one further down is marked, with the two rows after it, so that it can be recognised when stranded', () => {

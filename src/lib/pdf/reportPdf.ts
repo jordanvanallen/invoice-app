@@ -114,6 +114,8 @@ function isRoomy(table: ReportTable): boolean {
  */
 const LONGEST_CELL = 300;
 const LONGEST_ROOMY_CELL = 450;
+/** The most text, in characters, in the rows kept together with a table's column headings. */
+const MOST_OPENING_TEXT = 600;
 /** About the width of the widest letters at the body text size. */
 const WIDEST_LETTER_PT = 9;
 
@@ -131,17 +133,18 @@ export function textInPieces(text: string, limit: number): string[] {
   let rest = text;
   while (rest.length > limit) {
     const space = rest.lastIndexOf(' ', limit);
-    if (space >= limit * 0.8) {
+    // (Not a space with an accent written on it: the accent would open the next piece.)
+    if (space >= limit * 0.8 && !/^\p{M}/u.test(rest.slice(space + 1))) {
       pieces.push(rest.slice(0, space));
       rest = rest.slice(space + 1);
       continue;
     }
     let cut = 0;
-    for (const character of wholeCharacters(rest.slice(0, limit + 16))) {
-      if (cut + character.length > limit) break;
+    for (const character of wholeCharacters(rest)) {
+      // One "character" longer than a whole piece (letters piled with marks) is a piece of its own.
+      if (cut + character.length > limit) { if (cut === 0) cut = character.length; break; }
       cut += character.length;
     }
-    if (cut === 0) cut = limit; // one "character" longer than a whole piece: cut it rather than loop
     pieces.push(rest.slice(0, cut));
     rest = rest.slice(cut);
   }
@@ -258,6 +261,12 @@ function tableNode(
       if (rowIndex < groupsFirst || (rowIndex === groupsFirst && index === 0)) openingRows += 1;
     });
   });
+  // Kept together, those rows must fit on a page between them, or pdfmake leaves the last of
+  // them out of the PDF. With a great deal of text in them (a type named in a paragraph, which
+  // is itself continued over several rows) only the first row is kept with the column headings.
+  const openingText = table.rows.slice(0, groupsFirst + 1)
+    .reduce((sum, reportRow) => sum + reportRow.cells.reduce((length, entry) => length + printableText(entry.text).length, 0), 0);
+  if (openingText > MOST_OPENING_TEXT || openingRows > groupsFirst + 1) openingRows = 1;
   // Marks for `pageBreakBefore` (see `buildReportPdf`), which is how a heading left at the foot of
   // a page is recognised: on each such group heading, and on the two rows after it.
   for (const heading of groupHeadings) {
@@ -341,7 +350,10 @@ const COLUMN_HEADINGS_PT = 18;
 const ROW_PT = 8;
 const LINE_PT = 12;
 
-/** A generous count of the lines a row takes (never too few). */
+/**
+ * About how many lines a row takes. Only used where a heading cannot be judged by what pdfmake
+ * did with the rows under it (a table of one row): there, by the room left on the page.
+ */
 function rowLines(reportRow: ReportRow, table: ReportTable, roomy: boolean): number {
   const [printedFirst] = splitLongRow(reportRow, table, roomy);
   let columnIndex = 0;
@@ -349,8 +361,8 @@ function rowLines(reportRow: ReportRow, table: ReportTable, roomy: boolean): num
   for (const entry of printedFirst.cells) {
     const column = (entry.colSpan ?? 1) === 1 ? table.columns[columnIndex] : undefined;
     columnIndex += entry.colSpan ?? 1;
-    // As few as 18 of the widest letters fit a line of the description column of a roomy table; 12 elsewhere.
-    const perLine = roomy && column?.width === 'fill' ? 18 : 12;
+    // Ordinary text runs to 50 characters or more a line in the description column of a roomy table.
+    const perLine = roomy && column?.width === 'fill' ? 50 : 14;
     lines = Math.max(lines, Math.ceil(printableText(entry.text).length / perLine));
   }
   return lines;

@@ -54,8 +54,15 @@ function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): Promise
   return savePdf(async () => ({ bytes: await docBytes(doc), doc }), fileName, subFolder);
 }
 
-/** How many times a report is laid out at most to keep its group headings off the foot of a page. */
-const MOST_REPORT_LAYOUTS = 16;
+/**
+ * How long, and how many times, a report is laid out again to keep its group headings off the
+ * foot of a page. Each layout fixes the first heading left there. A year's expenses need one to
+ * three; a list of well over a thousand, with a heading at nearly every page turn, can need
+ * dozens. Past the limit the PDF is given as it stands: complete, with a heading or two possibly
+ * last on a page, rather than keep the person waiting.
+ */
+const MOST_REPORT_LAYOUTS = 24;
+const MOST_REPORT_LAYOUT_MS = 4000;
 
 /**
  * A report's PDF. It is laid out until no group heading ("Fuel", with its
@@ -65,11 +72,13 @@ const MOST_REPORT_LAYOUTS = 16;
  */
 async function reportBytes(report: ReportDoc): Promise<{ bytes: Uint8Array; doc: unknown }> {
   const startPage = new Set<string>();
+  const started = Date.now();
   for (let layout = 1; ; layout += 1) {
     let firstStranded: string | null = null;
     const doc = buildReportPdf(report, { startPage, stranded: (key) => { firstStranded ??= key; } });
     const bytes = await docBytes(doc);
-    if (firstStranded === null || layout >= MOST_REPORT_LAYOUTS) return { bytes, doc };
+    const outOfTime = layout >= MOST_REPORT_LAYOUTS || Date.now() - started >= MOST_REPORT_LAYOUT_MS;
+    if (firstStranded === null || outOfTime) return { bytes, doc };
     startPage.add(firstStranded);
   }
 }

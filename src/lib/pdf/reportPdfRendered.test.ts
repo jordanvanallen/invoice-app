@@ -179,6 +179,30 @@ describe.skipIf(!pdftotextAvailable())('a group heading at the foot of a page', 
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('a table that opens with a very long group heading', () => {
+  test('still prints every row under it', async () => {
+    // The amounts stayed in the total while one expense was missing from the list.
+    const name = `TYPESTART ${'Fuel and everything to do with running the car. '.repeat(64)}TYPEEND`;
+    const bytes = await reportPdfBytes({
+      byline: 'Review fixture', rangeLabel: 'All time',
+      pages: [{ title: 'Detail', blocks: [{
+        type: 'table', showHeader: true,
+        columns: [{ header: 'Date', width: 'fit' }, { header: 'Description', width: 'fill' }, { header: 'Amount', width: 'fit', align: 'right' }],
+        rows: [
+          { kind: 'group', cells: [{ text: name, colSpan: 2 }, { text: '$6.06', align: 'right' }] },
+          ...Array.from({ length: 6 }, (_, index) => ({
+            kind: 'normal' as const, cells: [{ text: 'Jun 1, 2026' }, { text: `EXPENSE-${index + 1}` }, { text: `$1.0${index + 1}`, align: 'right' as const }],
+          })),
+        ],
+      }] }],
+    });
+    const text = pdfText(bytes, '-layout');
+    expect(text).toContain('TYPESTART');
+    expect(text).toContain('TYPEEND');
+    for (let index = 1; index <= 6; index += 1) expect(text).toMatch(new RegExp(`EXPENSE-${index}\\s+\\$1\\.0${index}`));
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('a group heading carried to the next page', () => {
   test('is carried only when the row under it really did not fit, however long that row is', async () => {
     const wasted: string[] = [];
