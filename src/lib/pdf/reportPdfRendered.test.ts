@@ -179,6 +179,41 @@ describe.skipIf(!pdftotextAvailable())('a group heading at the foot of a page', 
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('a group heading carried to the next page', () => {
+  test('is carried only when the row under it really did not fit, however long that row is', async () => {
+    const wasted: string[] = [];
+    let carried = 0;
+    for (let first = 20; first <= 44; first += 1) {
+      const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text: 'Jun 1, 2026' }, { text }, { text: '$1.00', align: 'right' as const }] });
+      const group = (label: string) => ({ kind: 'group' as const, cells: [{ text: label, colSpan: 2 }, { text: '$800.00', align: 'right' as const }] });
+      const bytes = await reportPdfBytes({
+        byline: 'Review fixture', rangeLabel: 'All time',
+        pages: [{ title: 'Detail', blocks: [{
+          type: 'table', showHeader: true,
+          columns: [{ header: 'Date', width: 'fit' }, { header: 'Description', width: 'fill' }, { header: 'Amount', width: 'fit', align: 'right' }],
+          rows: [
+            group('Fuel'), ...Array.from({ length: first }, (_, index) => item(`Fill-up ${index + 1}`)),
+            // About seven lines of text: an estimate of its height in the widest letters is three times that.
+            group('Tires'), item(`LONGROW ${'Front brake pads and rotors replaced after the autumn run. '.repeat(7)}`), item('Tire 2'), item('Tire 3'),
+          ],
+        }] }],
+      });
+      const pages = pdfText(bytes, '-layout').split('\f').map((page) => (
+        page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+      )).filter((lines) => lines.length > 0);
+      if (pages.length < 2 || !/^Tires\b/.test(pages[1][1] ?? '')) continue;
+      carried += 1;
+      // On the second page: the heading, then the long row up to the next row. That many lines were needed.
+      const needed = pages[1].findIndex((line) => /^Jun 1, 2026\s+Tire 2/.test(line)) - 1;
+      // A page of one-line rows holds 38 to 40 lines here; the first page had this many.
+      const spare = 39 - pages[0].length;
+      if (spare > needed + 1) wasted.push(`${first} fill-ups: ${spare} lines left on page 1, ${needed} needed`);
+    }
+    expect(carried, 'the fixture does carry the heading at some lengths').toBeGreaterThan(0);
+    expect(wasted).toEqual([]);
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('an expense report\'s own PDF', () => {
   test('a long reference with no spaces does not push the amount off the page', async () => {
     const reference = `REF${'A1B2C3D4E5'.repeat(12)}`;

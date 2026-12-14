@@ -325,11 +325,15 @@
   let previewClose = $state<HTMLButtonElement>();
   let previewTrigger: HTMLElement | null = null;
 
-  async function openPreview() {
+  async function openPreview(event?: MouseEvent) {
     if (!settings || sequenceState.status !== 'ready' || sequenceState.draftSeq === null) return;
     sortExpenseRows();
     previewSnapshot = prepareExpensePreview(buildDraft(), settings, sequenceState.draftSeq);
-    previewTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // The button itself: clicked with the mouse, a button on a Mac does not take focus, so the
+    // focused element would be the page and there would be nowhere to return focus to.
+    previewTrigger = event?.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : document.activeElement instanceof HTMLElement ? document.activeElement : null;
     showPreview = true;
     await tick();
     previewClose?.focus();

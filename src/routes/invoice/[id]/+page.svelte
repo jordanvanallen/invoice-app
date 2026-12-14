@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { returnTo } from '$lib/ui/scrollMemory';
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
@@ -68,7 +69,7 @@
 </script>
 
 <div class="bar">
-  <BigButton variant="secondary" onclick={() => goto('/history')}>← Back to history</BigButton>
+  <BigButton variant="secondary" onclick={() => { returnTo('/history'); void goto('/history'); }}>← Back to history</BigButton>
   <span class="sp"></span>
   {#if snap}
     <BigButton variant="secondary" onclick={downloadPdf}>Download PDF</BigButton>

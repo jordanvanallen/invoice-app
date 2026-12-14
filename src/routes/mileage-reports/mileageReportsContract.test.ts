@@ -73,7 +73,7 @@ describe('mileage report editor route', () => {
   });
 
   test('sorts the editor before building Preview from the same snapshot builder and number', () => {
-    const preview = handler('async function openPreview()', '\n  function closePreview()');
+    const preview = handler('async function openPreview(event?: MouseEvent)', '\n  function closePreview()');
 
     expect(preview.indexOf('sortTripRows();')).toBeGreaterThan(-1);
     expect(preview.indexOf('sortTripRows();')).toBeLessThan(preview.indexOf('prepareMileagePreview('));

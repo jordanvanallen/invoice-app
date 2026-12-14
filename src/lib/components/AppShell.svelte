@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { afterNavigate } from '$app/navigation';
+  import { afterNavigate, beforeNavigate } from '$app/navigation';
+  import { rememberScroll, scrollOnArrival } from '$lib/ui/scrollMemory';
   import { page } from '$app/stores';
   import { settings } from '$lib/stores/settings';
   import { lastBackupAt, backupFailed } from '$lib/stores/backup';
@@ -9,8 +10,30 @@
   // opened from far down a long list starts scrolled as far down itself, even past its own end.
   // Going back keeps where the list was.
   let main = $state<HTMLElement>();
+  let settling = 0;
+  beforeNavigate((navigation) => {
+    if (main && navigation.from) rememberScroll(navigation.from.url.pathname, main.scrollTop);
+  });
   afterNavigate((navigation) => {
-    if (navigation.type !== 'popstate') main?.scrollTo(0, 0);
+    cancelAnimationFrame(settling);
+    if (!main || !navigation.to) return;
+    const top = scrollOnArrival(navigation.to.url.pathname, navigation.type === 'popstate');
+    main.scrollTo(0, 0);
+    if (top === 0) return;
+    // A list is read from the database after its page opens: wait for it to be long enough,
+    // for a moment, and give up as soon as the person scrolls for themselves.
+    const scroller = main;
+    let frames = 0;
+    let handsOn = false;
+    const stop = () => { handsOn = true; };
+    for (const type of ['wheel', 'keydown', 'pointerdown'] as const) scroller.addEventListener(type, stop, { once: true, passive: true });
+    const settle = () => {
+      if (handsOn) return;
+      if (scroller.scrollHeight - scroller.clientHeight >= top) { scroller.scrollTo(0, top); return; }
+      frames += 1;
+      if (frames < 120) settling = requestAnimationFrame(settle);
+    };
+    settling = requestAnimationFrame(settle);
   });
   const navGroups = [
     { id: 'invoices', label: 'Invoices', items: [

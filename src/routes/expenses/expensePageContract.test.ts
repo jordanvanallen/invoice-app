@@ -147,7 +147,7 @@ describe('expense report editor route', () => {
 
   test('sorts the visible editor rows before building Preview', () => {
     const page = readSource('src/routes/expenses/+page.svelte');
-    const previewStart = page.indexOf('function openPreview()');
+    const previewStart = page.indexOf('function openPreview(event?: MouseEvent)');
     const previewEnd = page.indexOf('\n  }', previewStart);
     const previewHandler = page.slice(previewStart, previewEnd);
 
@@ -247,11 +247,13 @@ describe('expense report editor route', () => {
 
   test('makes Preview a keyboard modal like the mileage Preview', () => {
     const page = readSource('src/routes/expenses/+page.svelte');
-    const open = page.slice(page.indexOf('async function openPreview()'), page.indexOf('\n  function closePreview()'));
+    const open = page.slice(page.indexOf('async function openPreview(event?: MouseEvent)'), page.indexOf('\n  function closePreview()'));
     const close = page.slice(page.indexOf('function closePreview()'), page.indexOf('\n  function onPreviewKeydown('));
     const keys = page.slice(page.indexOf('function onPreviewKeydown(event: KeyboardEvent)'), page.indexOf('\n  function jumpToFirstBlocker()'));
 
-    expect(open).toContain('previewTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;');
+    // The button that was pressed: clicked with the mouse on a Mac, it never takes focus itself.
+    expect(open).toContain('previewTrigger = event?.currentTarget instanceof HTMLElement');
+    expect(open).toContain(': document.activeElement instanceof HTMLElement ? document.activeElement : null;');
     expect(open).toContain('await tick();');
     expect(open).toContain('previewClose?.focus();');
     expect(close).toContain('showPreview = false;');

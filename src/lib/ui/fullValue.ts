@@ -13,10 +13,38 @@ export function withoutExample(label: string): string {
   return label.replace(/\s*\(e\.g\.[^)]*\)\s*$/, '');
 }
 
+let ruler: CanvasRenderingContext2D | null | undefined;
+
 /**
- * The `size` for a box that should be as long as the name in it, within reason: the row it is
- * in then gives a long name a line to itself rather than cutting it off beside its buttons.
+ * Svelte action for a text box in a wrapping row: the box starts as wide as
+ * the text in it. The row can then tell whether a name and the buttons beside
+ * it fit on one line, and gives a long name a line to itself instead of
+ * cutting it off (a box's own default width is the same whatever it holds).
+ * Pass the text as the action's argument so it is measured again when it changes.
  */
-export function nameSize(name: string): number {
-  return Math.min(80, Math.max(14, name.length + 2));
+export function fitToText(node: HTMLInputElement, _text?: string): { update(text?: string): void; destroy(): void } {
+  const measure = () => {
+    if (typeof document === 'undefined') return;
+    if (ruler === undefined) ruler = document.createElement('canvas').getContext('2d');
+    if (!ruler) return;
+    const style = getComputedStyle(node);
+    ruler.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const edges = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'] as const;
+    const around = edges.reduce((sum, edge) => sum + (parseFloat(style[edge]) || 0), 0);
+    // A little over, so that the last letter is never touching the edge.
+    node.style.flexBasis = `${Math.ceil(ruler.measureText(node.value).width + around + 6)}px`;
+  };
+  measure();
+  node.addEventListener('input', measure);
+  // The text size setting and the app's font arriving both change what the text measures.
+  const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+  sizes?.observe(node);
+  void document.fonts?.ready.then(measure);
+  return {
+    update: () => { queueMicrotask(measure); },
+    destroy() {
+      node.removeEventListener('input', measure);
+      sizes?.disconnect();
+    },
+  };
 }

@@ -6,7 +6,7 @@ describe('invoice Preview sorting contract', () => {
     const page = readFileSync('src/routes/+page.svelte', 'utf8');
     const sortStart = page.indexOf('function sortInvoiceRows()');
     const sortEnd = page.indexOf('\n  }', sortStart);
-    const previewStart = page.indexOf('async function openPreview()');
+    const previewStart = page.indexOf('async function openPreview(event?: MouseEvent)');
     const previewEnd = page.indexOf('\n  }', previewStart);
 
     expect(sortStart).toBeGreaterThan(-1);

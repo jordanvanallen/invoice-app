@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { scrollRegion } from '$lib/ui/scrollRegion';
   import { formatKm, formatOdometerInput } from '$lib/mileage/odometer';
   import type { MileageSnapshot } from '$lib/mileage/types';
 
@@ -32,9 +33,9 @@
     </div>
   </div>
 
-  <!-- A horizontally scrollable region must be reachable from the keyboard. -->
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="table-wrap" role="region" aria-label="Trips" tabindex="0">
+  <!-- A horizontally scrollable region must be reachable from the keyboard: while it scrolls,
+       the action makes it a Tab stop. -->
+  <div class="table-wrap" role="region" aria-label="Trips" use:scrollRegion>
     <table>
       <thead>
         <tr>

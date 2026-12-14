@@ -85,7 +85,10 @@
     if (!fieldEl) return;
     const r = fieldEl.getBoundingClientRect();
     const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--fs-scale')) || 1;
-    const w = 288 * scale, h = 348 * scale, gap = 4, m = 8;
+    // Its real size once it is on screen (toggle places it again then); a close guess before.
+    const w = dialogEl?.offsetWidth || 288 * scale;
+    const h = dialogEl?.offsetHeight || 348 * scale;
+    const gap = 4, m = 8;
     let left = Math.max(m, Math.min(r.left, window.innerWidth - w - m));
     let top = r.bottom + gap;
     if (top + h > window.innerHeight - m) {
@@ -121,6 +124,8 @@
     view = new Date(initial.getFullYear(), initial.getMonth(), 1);
     place();
     open = true;
+    await tick();
+    place();
     await focusDay();
   }
   // Where a picker sits inside a <label>, the Mac webview follows a click on a
@@ -375,5 +380,11 @@
     color: var(--text-primary); border-radius: var(--r-sm); font-size: var(--fs-base); cursor: pointer;
   }
   .day:hover { background: var(--accent-tint); }
+  /* In a short window the days are a little flatter, so the calendar fits under or over its field
+     instead of covering it. */
+  @media (max-height: 700px) {
+    .day { aspect-ratio: auto; min-height: calc(30px * var(--fs-scale)); }
+    .nav { margin-bottom: var(--sp-1); }
+  }
   .day.sel { background: var(--accent-fill); color: var(--on-accent, #fff); border-color: var(--accent-fill); font-weight: 700; }
 </style>

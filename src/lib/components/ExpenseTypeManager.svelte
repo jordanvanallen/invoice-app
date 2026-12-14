@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { nameSize, showFullValueIfCut, withoutExample } from '$lib/ui/fullValue';
+  import { fitToText, showFullValueIfCut, withoutExample } from '$lib/ui/fullValue';
   import { getDb } from '$lib/db';
   import type { CatalogEntry } from '$lib/db/catalog-repo';
   import {
@@ -100,7 +100,7 @@
     <ul>
       {#each entries as e (e.id)}
         <li class:inactive={!e.active}>
-          <input aria-label={`Rename ${noun} ${e.name}`} class="name" value={e.name} size={nameSize(e.name)} onmouseenter={showFullValueIfCut}
+          <input aria-label={`Rename ${noun} ${e.name}`} class="name" value={e.name} use:fitToText={e.name} onmouseenter={showFullValueIfCut}
             onblur={(ev) => rename(e, (ev.currentTarget as HTMLInputElement).value)} />
           <span class="acts">
             <button aria-label={`${e.active ? 'Deactivate' : 'Activate'} ${noun} ${e.name}`}
@@ -114,7 +114,9 @@
 </section>
 
 <style>
-  .types { max-width: min(100%, calc(560px * var(--fs-scale))); margin-bottom: var(--sp-8); }
+  /* Wide enough for a long name on one line; a name's box starts as wide as the name (see `fitToText`). */
+  .types { max-width: min(100%, calc(820px * var(--fs-scale))); margin-bottom: var(--sp-8); }
+  .add { max-width: calc(560px * var(--fs-scale)); }
   h2 { margin: 0 0 var(--sp-3); padding: var(--sp-2) var(--sp-4); border-radius: var(--r-sm); font-size: var(--fs-lg); font-weight: 600; }
   .vehicle h2 { background: var(--accent-tint); }
   .general h2 { background: var(--bg-sunken); }
