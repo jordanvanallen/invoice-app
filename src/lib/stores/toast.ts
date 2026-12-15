@@ -17,3 +17,14 @@ export function dismissToast(): void {
   if (timer) clearTimeout(timer);
   toast.set(null);
 }
+
+/**
+ * Clear a plain "Saved …" toast out of the way of something about to be shown where it sits
+ * (in a small window it covers the note about printing). One that reports a problem stays:
+ * it has not been read yet.
+ */
+export function dismissRoutineToast(): void {
+  let routine = false;
+  toast.subscribe((current) => { routine = current !== null && !current.failed && !current.problem; })();
+  if (routine) dismissToast();
+}

@@ -32,7 +32,7 @@
   import { expenseSummaryReport } from '$lib/pdf/expenseSummaryDoc';
   import { saveExpensePdf, saveExpenseSummaryPdf } from '$lib/pdf/generate';
   import { loadSettings } from '$lib/stores/settings';
-  import { showSaveToast } from '$lib/stores/toast';
+  import { dismissRoutineToast, showSaveToast } from '$lib/stores/toast';
   import { defaultInvoicePeriod, toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot } from '$lib/ui/printReport';
@@ -218,6 +218,7 @@
     if (!breakdownShown || !summaryPaper || !summaryDoc || current.kind === 'invalid' || printing) return;
     actionError = '';
     printNote = '';
+    dismissRoutineToast();
     printing = true;
     let printedAs: PrintedAs | null = null;
     try {

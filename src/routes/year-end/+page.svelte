@@ -15,7 +15,7 @@
     type YearEndOptions,
   } from '$lib/report/yearEndReport';
   import { loadSettings } from '$lib/stores/settings';
-  import { showSaveToast } from '$lib/stores/toast';
+  import { dismissRoutineToast, showSaveToast } from '$lib/stores/toast';
   import { toIsoDate } from '$lib/ui/date';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot } from '$lib/ui/printReport';
@@ -110,6 +110,7 @@
     if (!paper || !report || !input || !reportReady || printing) return;
     actionError = '';
     printNote = '';
+    dismissRoutineToast();
     printing = true;
     let printedAs: PrintedAs | null = null;
     try {
