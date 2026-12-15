@@ -315,6 +315,70 @@ describe.skipIf(!pdftotextAvailable())('a section whose first expense is a long 
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('a heading over a table whose first row wraps', () => {
+  test('is not left at the foot of a page when that row is carried overleaf', async () => {
+    // pdfmake lists a carried row of several lines on both pages: only its first line's page is
+    // corrected. Found on either, the row looked as if it were still under its heading.
+    const stranded: string[] = [];
+    let turned = 0;
+    const client = `${'Northside Auto Auction and Remarketing Centre '.repeat(5)}of Greater Toronto`;
+    for (let filler = 24; filler <= 44; filler += 1) {
+      const invoices = Array.from({ length: filler }, (_, index) => ({ kind: 'normal' as const, cells: [{ text: `${index + 1}-2026` }, { text: 'Jun 1, 2026' }, { text: '$38.00', align: 'right' as const }] }));
+      const bytes = await reportPdfBytes({
+        byline: 'Review fixture', rangeLabel: '2026',
+        pages: [{ title: 'Year-End Report', blocks: [
+          { type: 'heading', text: 'Invoices' },
+          { type: 'table', showHeader: true, columns: [{ header: 'Invoice #', width: 'fit' }, { header: 'Date', width: 'fill' }, { header: 'Total', width: 'fit', align: 'right' }], rows: invoices },
+          { type: 'heading', text: 'Income by client' },
+          { type: 'table', showHeader: true, columns: [{ header: 'Client', width: 'fill' }, { header: 'Inspections', width: 'fit', align: 'right' }, { header: 'Amount (before tax)', width: 'fit', align: 'right' }], rows: [
+            { kind: 'normal', cells: [{ text: client }, { text: '12', align: 'right' }, { text: '$456.00', align: 'right' }] },
+            { kind: 'normal', cells: [{ text: 'Lakeview Motors' }, { text: '3', align: 'right' }, { text: '$114.00', align: 'right' }] },
+          ] },
+        ] }],
+      });
+      const pages = pdfText(bytes, '-layout').split('\f').map((page) => (
+        page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+      )).filter((lines) => lines.length > 0);
+      if (pages.length > 1) turned += 1;
+      pages.slice(0, -1).forEach((lines, index) => {
+        const last = lines[lines.length - 1];
+        if (/^(Income by client|Client\s+Inspections\s+Amount.*)$/.test(last)) stranded.push(`${filler} invoices: page ${index + 1} ends with "${last}"`);
+      });
+    }
+    expect(turned, 'the fixture does turn a page at some lengths').toBeGreaterThan(5);
+    expect(stranded).toEqual([]);
+  });
+});
+
+describe.skipIf(!pdftotextAvailable())('a section with no expenses, shown as a line with its total', () => {
+  test('is a line like any other: it is not kept with the line after it', async () => {
+    // "General/Admin expenses $0.00" was taken for a heading over the lines that follow it.
+    // Carried to the next page with them, and then again, it ended on a page of its own.
+    const type = (index: number) => ({
+      reportId: 1, reportNumber: '7-2026', reportDate: '2026-06-01', itemId: index + 1, itemDate: '2026-06-01', position: index,
+      category: 'vehicle', section: 'vehicle', sectionLocked: true, typeId: index + 1, typeName: `Vehicle type ${String(index + 1).padStart(2, '0')}`,
+      description: `Expense ${index + 1}`, amountCents: 199,
+    });
+    for (let types = 24; types <= 34; types += 1) {
+      const bytes = await expenseSummaryPdfBytes({
+        rangeLabel: 'All time', preparedOn: '2026-12-01', businessName: 'Review fixture', level: 'types',
+        reports: [{ id: 1, reportNumber: '7-2026', reportDate: '2026-06-01', totalCents: 199 * (types + 1), status: 'finalized' }],
+        items: [
+          ...Array.from({ length: types }, (_, index) => type(index)),
+          { ...type(types), category: 'general', section: null, sectionLocked: false, typeId: null, typeName: null, description: 'Not sorted' },
+        ],
+      } as never);
+      const pages = pdfText(bytes, '-layout').split('\f').map((page) => (
+        page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+      )).filter((lines) => lines.length > 0);
+      expect(pages.length, `${types} types`).toBeLessThanOrEqual(2);
+      // No page of a single line between two others.
+      for (const lines of pages.slice(0, -1)) expect(lines.length, `${types} types`).toBeGreaterThan(3);
+      expect(pages.flat().some((line) => /^Total expenses\s+\$/.test(line))).toBe(true);
+    }
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('three types of 19, 1 and 3 expenses', () => {
   test('never take a third page, however the first page fills', async () => {
     // Repairing the third heading once made the second look stranded, and gave it a page of its own.

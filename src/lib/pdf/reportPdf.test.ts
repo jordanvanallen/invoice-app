@@ -256,6 +256,45 @@ describe('group headings in report PDFs', () => {
     expect(moved[5][0].pageBreak).toBeUndefined();
   });
 
+  test('the row under it counts as on its page only when that is the first page pdfmake lists for it', () => {
+    // A carried row of several lines is listed on both pages ([3, 2]): its first line's page is
+    // corrected, the others still give the page first tried.
+    const reported: string[] = [];
+    const doc = buildReportPdf(grouped(), { stranded: (key) => reported.push(key) }) as {
+      pageBreakBefore(node: unknown, nodes: { getFollowingNodesOnPage(): unknown[] }): boolean;
+    };
+    const rows = body(doc as unknown as Record<string, unknown>);
+    const tires = { ...rows[4][0], pageNumbers: [2] };
+    doc.pageBreakBefore(tires, { getFollowingNodesOnPage: () => [{ ...rows[5][0], pageNumbers: [2, 3] }] });
+    expect(reported).toEqual([]);
+    doc.pageBreakBefore(tires, { getFollowingNodesOnPage: () => [{ ...rows[5][0], pageNumbers: [3, 2] }] });
+    expect(reported).toEqual(['0:0:3']);
+  });
+
+  test('a line with nothing of its own under it is not a heading to be kept with what follows', () => {
+    const report = grouped();
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    const line = (kind: 'group' | 'indent' | 'total', text: string) => ({ kind, cells: [{ text }, { text: '$0.00', align: 'right' as const }] });
+    // The "by type" table: Vehicle with two types, General/Admin with none, the older unsorted expenses, the total.
+    table.rows = [line('group', 'Vehicle expenses'), line('indent', 'Fuel'), line('indent', 'Tires'), line('group', 'General/Admin expenses'), line('group', 'Older expenses, not sorted yet'), line('total', 'Total expenses')];
+    const rows = body(buildReportPdf(report));
+    expect(rows[4][0].style).toBeUndefined(); // General/Admin: followed by another section line
+    expect(rows[5][0].style).toBeUndefined(); // the unsorted line: followed by the total
+  });
+
+  test('two headings in a row go together: the first is tied to the first expense under the second', () => {
+    const report = grouped();
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text }, { text: '$10.00', align: 'right' as const }] });
+    table.rows = [table.rows[0], item('Fill-up'), table.rows[3], table.rows[5], item('Sundry'), item('Sundry 2')];
+    const rows = body(buildReportPdf(report));
+    // Rows: headings, Fuel, Fill-up, Tires (3), Other (4), Sundry (5).
+    expect(rows[3][0].style).toEqual(['group 0:0:2', 'row-under row 0:0/5']);
+    expect(rows[4][0].style).toBeUndefined();
+  });
+
   test('a forced page break two rows below does not disturb the heading above', () => {
     // Judged by the row after next, as it once was, that heading looked stranded as soon as the
     // heading below it was given its page break, and was moved as well.

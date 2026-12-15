@@ -11,11 +11,14 @@
   // Going back keeps where the list was.
   let main = $state<HTMLElement>();
   let settling = 0;
+  /** Ends a restore that is still waiting for its list, with the listeners it put on <main>. */
+  let endRestore: () => void = () => {};
   beforeNavigate((navigation) => {
     if (main && navigation.from) rememberScroll(navigation.from.url.pathname, main.scrollTop);
   });
   afterNavigate((navigation) => {
     cancelAnimationFrame(settling);
+    endRestore();
     if (!main || !navigation.to) return;
     const top = scrollOnArrival(navigation.to.url.pathname, navigation.type === 'popstate');
     main.scrollTo(0, 0);
@@ -31,6 +34,7 @@
       for (const type of handsOn) scroller.removeEventListener(type, finish);
     };
     for (const type of handsOn) scroller.addEventListener(type, finish, { passive: true });
+    endRestore = finish;
     const settle = () => {
       if (done) return;
       const furthest = scroller.scrollHeight - scroller.clientHeight;

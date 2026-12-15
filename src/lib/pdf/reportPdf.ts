@@ -140,8 +140,11 @@ export function textInPieces(text: string, limit: number): string[] {
       continue;
     }
     let cut = 0;
-    // (Looked for in the start of what is left, not all of it: a description can be very long.)
-    for (const character of wholeCharacters(rest.slice(0, limit * 4))) {
+    // (Looked for in the start of what is left, not all of it: a description can be very long.
+    // All of it only where one letter with its marks runs past that start.)
+    let characters = wholeCharacters(rest.slice(0, limit * 4));
+    if (characters.length === 1 && rest.length > limit * 4) characters = wholeCharacters(rest);
+    for (const character of characters) {
       // One "character" longer than a whole piece (letters piled with marks) is a piece of its own.
       if (cut + character.length > limit) { if (cut === 0) cut = character.length; break; }
       cut += character.length;
@@ -243,21 +246,25 @@ function tableNode(
   let openingRows = 0; // the rows kept with the column headings: any group headings and the first row under them
   let openingText = 0; // the characters in those rows
   let openingHeadingSplit = false; // one of those group headings runs to more than one row
-  /** Group headings further down the table: the body row each ends on, and its key. */
-  const groupHeadings: Array<{ endsAt: number; key: string }> = [];
+  /** Group headings further down the table: the body row each ends on, the row it heads, and its key. */
+  const groupHeadings: Array<{ endsAt: number; heads: number; key: string }> = [];
+  /** Where each of the table's rows starts in the body. */
+  const startsAt: number[] = [];
   table.rows.forEach((reportRow, rowIndex) => {
     const parts = splitLongRow(reportRow, table, roomy);
+    startsAt.push(body.length);
     parts.forEach((part, index) => {
       if (index > 0) continued.add(body.length);
       const cells = bodyRow(part, table, roomy) as Array<Record<string, unknown>>;
-      if (reportRow.kind === 'group' && rowIndex > groupsFirst && index === 0 && table.rows[rowIndex + 1]) {
+      const heads = index === 0 && rowIndex > groupsFirst ? rowHeadedBy(table, rowIndex) : undefined;
+      if (heads !== undefined) {
         const key = `${where}:${rowIndex}`;
         if (breaks.startPage?.has(key)) {
           // Every cell of the row (pdfmake moves a row to the next page cell by cell), though not
           // the placeholders under a spanning cell.
           for (const cell of cells) if (typeof cell.text === 'string') cell.pageBreak = 'before';
         } else {
-          groupHeadings.push({ endsAt: body.length + parts.length - 1, key });
+          groupHeadings.push({ endsAt: body.length + parts.length - 1, heads, key });
         }
       }
       body.push(cells);
@@ -276,7 +283,7 @@ function tableNode(
   if (openingHeadingSplit || openingText > MOST_OPENING_TEXT) openingRows = 1;
   // For `pageBreakBefore` (see `buildReportPdf`): each such group heading is tied to the row under it.
   for (const heading of groupHeadings) {
-    const under = named(body[heading.endsAt + 1], `${where}/${heading.endsAt + 1}`);
+    const under = named(body[startsAt[heading.heads]], `${where}/${startsAt[heading.heads]}`);
     const cell = under && named(body[heading.endsAt], `${where}/${heading.endsAt}`) ? firstPrinting(body[heading.endsAt]) : undefined;
     if (cell) cell.style = [GROUP_HEADING + heading.key, ROW_UNDER + under];
   }
@@ -344,6 +351,21 @@ function marksOf(style: unknown): string[] {
   return (Array.isArray(style) ? style : [style]).filter((entry): entry is string => typeof entry === 'string');
 }
 
+/**
+ * The row a group heading must not be parted from: the first expense (or indented line) under
+ * it. Undefined for a row that is not such a heading: not a group row; or the second of two
+ * headings in a row, which goes where the first goes; or a heading with nothing of its own
+ * under it (a section with no expenses, shown as a line with its $0.00), which is a line like
+ * any other and can end a page.
+ */
+function rowHeadedBy(table: ReportTable, rowIndex: number): number | undefined {
+  if (table.rows[rowIndex].kind !== 'group' || table.rows[rowIndex - 1]?.kind === 'group') return undefined;
+  let under = rowIndex + 1;
+  while (table.rows[under]?.kind === 'group') under += 1;
+  const kind = table.rows[under]?.kind;
+  return kind === 'normal' || kind === 'indent' ? under : undefined;
+}
+
 /** How many rows open a table as group headings ("Fuel", "Office supplies") before its first ordinary row. */
 function leadingGroupRows(table: ReportTable): number {
   const first = table.rows.findIndex((reportRow) => reportRow.kind !== 'group');
@@ -402,14 +424,20 @@ export function buildReportPdf(report: ReportDoc, breaks: GroupHeadingBreaks = {
     // group heading inside a table ("Fuel", with its total) is only reported: moved here, pdfmake
     // leaves an empty shaded band where the row was. The report is built again with that heading
     // starting a page (`GroupHeadingBreaks`).
+    //
+    // "The page it ends up on" is the first page pdfmake lists for it. For a cell of several lines
+    // that was carried over, only the first line's page is corrected; the others still give the
+    // page first tried, so such a row is listed on both.
     pageBreakBefore: (
-      node: { style?: unknown },
-      nodes: { getFollowingNodesOnPage(): Array<{ id?: unknown }> },
+      node: { style?: unknown; pageNumbers?: number[] },
+      nodes: { getFollowingNodesOnPage(): Array<{ id?: unknown; pageNumbers?: number[] }> },
     ) => {
       const marks = marksOf(node.style);
       const rowUnder = marks.find((name) => name.startsWith(ROW_UNDER))?.slice(ROW_UNDER.length);
       if (rowUnder === undefined) return false;
-      const stranded = !nodes.getFollowingNodesOnPage().some((following) => following.id === rowUnder);
+      const page = node.pageNumbers?.[0];
+      const stranded = !nodes.getFollowingNodesOnPage()
+        .some((following) => following.id === rowUnder && following.pageNumbers?.[0] === page);
       if (marks.includes('sectionHead')) return stranded;
       const group = marks.find((name) => name.startsWith(GROUP_HEADING))?.slice(GROUP_HEADING.length);
       if (stranded && group !== undefined) breaks.stranded?.(group);
