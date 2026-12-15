@@ -143,7 +143,7 @@ export function textInPieces(text: string, limit: number): string[] {
     // (Looked for in the start of what is left, not all of it: a description can be very long.
     // All of it only where one letter with its marks runs past that start.)
     let characters = wholeCharacters(rest.slice(0, limit * 4));
-    if (characters.length === 1 && rest.length > limit * 4) characters = wholeCharacters(rest);
+    if ((characters[0]?.length ?? 0) > limit && rest.length > limit * 4) characters = wholeCharacters(rest);
     for (const character of characters) {
       // One "character" longer than a whole piece (letters piled with marks) is a piece of its own.
       if (cut + character.length > limit) { if (cut === 0) cut = character.length; break; }
@@ -256,7 +256,7 @@ function tableNode(
     parts.forEach((part, index) => {
       if (index > 0) continued.add(body.length);
       const cells = bodyRow(part, table, roomy) as Array<Record<string, unknown>>;
-      const heads = index === 0 && rowIndex > groupsFirst ? rowHeadedBy(table, rowIndex) : undefined;
+      const heads = index === 0 && rowIndex > groupsFirst ? rowKeptWith(table, rowIndex) : undefined;
       if (heads !== undefined) {
         const key = `${where}:${rowIndex}`;
         if (breaks.startPage?.has(key)) {
@@ -270,7 +270,8 @@ function tableNode(
       body.push(cells);
       if (rowIndex < groupsFirst || (rowIndex === groupsFirst && index === 0)) {
         openingRows += 1;
-        openingText += part.cells.reduce((length, entry) => length + entry.text.length, 0);
+        // (As printed: pasted runs of white space are closed up.)
+        openingText += part.cells.reduce((length, entry) => length + printableText(entry.text).length, 0);
         if (rowIndex < groupsFirst && parts.length > 1) openingHeadingSplit = true;
       }
     });
@@ -324,7 +325,10 @@ function tableNode(
  * else, so the marks travel as style names; they name no real style and change nothing about how
  * a cell looks.
  */
-/** On a group heading inside a table: its key (the table's place in the report, and the row). */
+/**
+ * On a row inside a table that must share a page with a later one (a group heading, or the row
+ * before the closing total): its key (the table's place in the report, and the row).
+ */
 const GROUP_HEADING = 'group ';
 /** On any heading: the `id` of the first row under it. */
 const ROW_UNDER = 'row-under ';
@@ -364,6 +368,24 @@ function rowHeadedBy(table: ReportTable, rowIndex: number): number | undefined {
   while (table.rows[under]?.kind === 'group') under += 1;
   const kind = table.rows[under]?.kind;
   return kind === 'normal' || kind === 'indent' ? under : undefined;
+}
+
+/**
+ * The later row that a row must share a page with, if any:
+ * - for a group heading, the first expense under it, or, when that expense is the only one and
+ *   the table's closing total follows, the total;
+ * - for the row just before the table's closing total, that total, so that a total is never the
+ *   only line on its page. (Unless that row is the single expense under a heading: the heading
+ *   is then tied to the total, and brings the expense with it.)
+ */
+function rowKeptWith(table: ReportTable, rowIndex: number): number | undefined {
+  const last = table.rows.length - 1;
+  const closes = (index: number) => index === last && (table.rows[index].kind === 'total' || table.rows[index].kind === 'subtotal');
+  const heads = rowHeadedBy(table, rowIndex);
+  if (heads !== undefined) return closes(heads + 1) ? heads + 1 : heads;
+  if (!closes(rowIndex + 1)) return undefined;
+  const underAHeading = table.rows[rowIndex].kind !== 'group' && table.rows[rowIndex - 1]?.kind === 'group';
+  return underAHeading ? undefined : rowIndex + 1;
 }
 
 /** How many rows open a table as group headings ("Fuel", "Office supplies") before its first ordinary row. */

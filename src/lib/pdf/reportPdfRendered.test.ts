@@ -359,13 +359,13 @@ describe.skipIf(!pdftotextAvailable())('a section with no expenses, shown as a l
       category: 'vehicle', section: 'vehicle', sectionLocked: true, typeId: index + 1, typeName: `Vehicle type ${String(index + 1).padStart(2, '0')}`,
       description: `Expense ${index + 1}`, amountCents: 199,
     });
-    for (let types = 24; types <= 34; types += 1) {
+    for (const [types, withUnsorted] of Array.from({ length: 24 }, (_, index) => [22 + (index >> 1), index % 2 === 0] as const)) {
       const bytes = await expenseSummaryPdfBytes({
         rangeLabel: 'All time', preparedOn: '2026-12-01', businessName: 'Review fixture', level: 'types',
         reports: [{ id: 1, reportNumber: '7-2026', reportDate: '2026-06-01', totalCents: 199 * (types + 1), status: 'finalized' }],
         items: [
           ...Array.from({ length: types }, (_, index) => type(index)),
-          { ...type(types), category: 'general', section: null, sectionLocked: false, typeId: null, typeName: null, description: 'Not sorted' },
+          ...(withUnsorted ? [{ ...type(types), category: 'general', section: null, sectionLocked: false, typeId: null, typeName: null, description: 'Not sorted' }] : []),
         ],
       } as never);
       const pages = pdfText(bytes, '-layout').split('\f').map((page) => (
@@ -375,6 +375,10 @@ describe.skipIf(!pdftotextAvailable())('a section with no expenses, shown as a l
       // No page of a single line between two others.
       for (const lines of pages.slice(0, -1)) expect(lines.length, `${types} types`).toBeGreaterThan(3);
       expect(pages.flat().some((line) => /^Total expenses\s+\$/.test(line))).toBe(true);
+      // The total is never the only line on the last page: the line before it comes with it.
+      const lastPage = pages[pages.length - 1];
+      const totalAt = lastPage.findIndex((line) => /^Total expenses\s+\$/.test(line));
+      if (pages.length > 1 && totalAt !== -1) expect(totalAt, `${types} types${withUnsorted ? ' and an unsorted expense' : ''}`).toBeGreaterThan(0);
     }
   });
 });

@@ -118,6 +118,12 @@ describe('long text cut into pieces', () => {
     expect(pieces[1].startsWith(accented)).toBe(true);
   });
 
+  test('a letter with more marks than the look-ahead holds is still kept whole', () => {
+    const pile = `e${'\u0301'.repeat(1300)}`;
+    const pieces = textInPieces(`${pile}B`, 300);
+    expect(pieces).toEqual([pile, 'B']);
+  });
+
   test('a space with an accent written on it is not where the text is cut', () => {
     const text = `${'x'.repeat(9)} \u0301${'y'.repeat(6)}`;
     const pieces = textInPieces(text, 10);
@@ -280,7 +286,26 @@ describe('group headings in report PDFs', () => {
     table.rows = [line('group', 'Vehicle expenses'), line('indent', 'Fuel'), line('indent', 'Tires'), line('group', 'General/Admin expenses'), line('group', 'Older expenses, not sorted yet'), line('total', 'Total expenses')];
     const rows = body(buildReportPdf(report));
     expect(rows[4][0].style).toBeUndefined(); // General/Admin: followed by another section line
-    expect(rows[5][0].style).toBeUndefined(); // the unsorted line: followed by the total
+    // The line before the closing total is tied to it for another reason: so that the total is
+    // never the only line on the last page.
+    expect(rows[5][0].style).toEqual(['group 0:0:4', 'row-under row 0:0/6']);
+  });
+
+  test('the row before a closing total is kept with it, unless a heading already brings it along', () => {
+    const report = grouped();
+    const table = report.pages[0].blocks[0];
+    if (table.type !== 'table') throw new Error('fixture');
+    const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text }, { text: '$10.00', align: 'right' as const }] });
+    const subtotal = { kind: 'subtotal' as const, cells: [{ text: 'Vehicle expenses total' }, { text: '$40.00', align: 'right' as const }] };
+    // Fuel with two expenses, then the section total: the last expense is tied to the total.
+    table.rows = [table.rows[0], item('Fill-up'), item('Fill-up 2'), table.rows[3], item('Tire'), item('Tire 2'), subtotal];
+    let rows = body(buildReportPdf(report));
+    expect(rows[6][0].style).toEqual(['group 0:0:5', 'row-under row 0:0/7']);
+    // Tires with a single expense: the heading is tied to the total, and the expense comes with it.
+    table.rows = [table.rows[0], item('Fill-up'), item('Fill-up 2'), table.rows[3], item('Tire'), subtotal];
+    rows = body(buildReportPdf(report));
+    expect(rows[4][0].style).toEqual(['group 0:0:3', 'row-under row 0:0/6']);
+    expect(rows[5][0].style).toBeUndefined();
   });
 
   test('two headings in a row go together: the first is tied to the first expense under the second', () => {
