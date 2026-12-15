@@ -6,7 +6,7 @@ function collectText(node: unknown, out: string[] = []): string[] {
   else if (Array.isArray(node)) node.forEach((value) => collectText(value, out));
   else if (node && typeof node === 'object') {
     for (const [key, value] of Object.entries(node)) {
-      if (key === 'style') continue; // names, not printed text
+      if (key === 'style' || key === 'id') continue; // names, not printed text
       if (key === 'text' && (typeof value === 'string' || typeof value === 'number')) out.push(String(value));
       else collectText(value, out);
     }

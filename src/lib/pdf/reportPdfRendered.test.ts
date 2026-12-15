@@ -276,6 +276,39 @@ describe.skipIf(!pdftotextAvailable())('two group headings near the foot of a pa
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('three types of 19, 1 and 3 expenses', () => {
+  test('never take a third page, however the first page fills', async () => {
+    // Repairing the third heading once made the second look stranded, and gave it a page of its own.
+    const sparse: string[] = [];
+    for (let extra = 0; extra <= 22; extra += 1) {
+      const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text: 'Jun 1, 2026' }, { text }, { text: '$1.19', align: 'right' as const }] });
+      const group = (label: string) => ({ kind: 'group' as const, cells: [{ text: label, colSpan: 2 }, { text: '$9.99', align: 'right' as const }] });
+      const bytes = await reportPdfBytes({
+        byline: 'Review fixture', rangeLabel: 'All time',
+        pages: [{ title: 'Detail', blocks: [{
+          type: 'table', showHeader: true,
+          columns: [{ header: 'Date', width: 'fit' }, { header: 'Description', width: 'fill' }, { header: 'Amount', width: 'fit', align: 'right' }],
+          rows: [
+            group('Fuel'), ...Array.from({ length: 19 + extra }, (_, index) => item(`Fill-up ${index + 1}`)),
+            group('Tires'), item('One tire'),
+            group('Other'), item('Sundry 1'), item('Sundry 2'), item('Sundry 3'),
+          ],
+        }] }],
+      });
+      const text = pdfText(bytes, '-layout');
+      const pages = text.split('\f').map((page) => (
+        page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+      )).filter((lines) => lines.length > 0);
+      if (pages.length > 2) sparse.push(`${19 + extra} fill-ups: ${pages.length} pages`);
+      if ((text.match(/\$1\.19/g) ?? []).length !== 19 + extra + 4) sparse.push(`${19 + extra} fill-ups: an expense is missing or doubled`);
+      for (const [index, lines] of pages.entries()) {
+        if (index < pages.length - 1 && /^(Fuel|Tires|Other)\b/.test(lines[lines.length - 1])) sparse.push(`${19 + extra} fill-ups: page ${index + 1} ends with a heading`);
+      }
+    }
+    expect(sparse).toEqual([]);
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('an expense report\'s own PDF', () => {
   test('a long reference with no spaces does not push the amount off the page', async () => {
     const reference = `REF${'A1B2C3D4E5'.repeat(12)}`;

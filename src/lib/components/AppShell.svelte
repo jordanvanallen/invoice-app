@@ -23,15 +23,25 @@
     // A list is read from the database after its page opens: wait for it to be long enough,
     // for a moment, and give up as soon as the person scrolls for themselves.
     const scroller = main;
+    const handsOn = ['wheel', 'keydown', 'pointerdown'] as const;
     let frames = 0;
-    let handsOn = false;
-    const stop = () => { handsOn = true; };
-    for (const type of ['wheel', 'keydown', 'pointerdown'] as const) scroller.addEventListener(type, stop, { once: true, passive: true });
+    let done = false;
+    const finish = () => {
+      done = true;
+      for (const type of handsOn) scroller.removeEventListener(type, finish);
+    };
+    for (const type of handsOn) scroller.addEventListener(type, finish, { passive: true });
     const settle = () => {
-      if (handsOn) return;
-      if (scroller.scrollHeight - scroller.clientHeight >= top) { scroller.scrollTo(0, top); return; }
+      if (done) return;
+      const furthest = scroller.scrollHeight - scroller.clientHeight;
       frames += 1;
-      if (frames < 120) settling = requestAnimationFrame(settle);
+      // Long enough now; or as long as it is going to get (the list may have lost rows since).
+      if (furthest >= top || frames >= 120) {
+        scroller.scrollTo(0, Math.min(top, furthest));
+        finish();
+        return;
+      }
+      settling = requestAnimationFrame(settle);
     };
     settling = requestAnimationFrame(settle);
   });

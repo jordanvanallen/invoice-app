@@ -173,6 +173,8 @@
   function step(delta: number) {
     focusDate = moveCalendarMonth(focusDate, delta);
     view = new Date(focusDate.getFullYear(), focusDate.getMonth(), 1);
+    // A month of six weeks is taller than one of four: placed for the old month, it could run off the window.
+    void tick().then(place);
   }
 
   async function onDayKeydown(event: KeyboardEvent, date: Date) {
@@ -188,6 +190,7 @@
     focusDate = next;
     view = new Date(next.getFullYear(), next.getMonth(), 1);
     await focusDay();
+    place();
   }
 
   function onDialogKeydown(event: KeyboardEvent) {

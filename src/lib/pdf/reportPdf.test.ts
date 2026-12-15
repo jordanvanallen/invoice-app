@@ -157,39 +157,29 @@ describe('headings in report PDFs', () => {
   type BreakBefore = { content: Array<Record<string, unknown>>; pageBreakBefore(node: unknown, nodes: { getFollowingNodesOnPage(): unknown[] }): boolean };
   const headingOf = (doc: BreakBefore) => doc.content.find((node) => [node.style].flat().includes('sectionHead'))!;
 
-  test('a section heading starts the next page when the rows that open its table were carried there', () => {
-    const doc = buildReportPdf(withHeading(3)) as unknown as BreakBefore;
-    const heading = headingOf(doc);
-    const secondRow = (tables(doc as unknown as Record<string, unknown>)[0].body as Array<Array<Record<string, unknown>>>)[2][0];
-    expect(heading.style).toEqual(['sectionHead', 'opens 0:1']);
-    expect(secondRow.style).toContain('after-opening 0:1');
-    // The column headings and first row fitted under the heading: the second row was tried on that page too.
-    expect(doc.pageBreakBefore(heading, { getFollowingNodesOnPage: () => [secondRow] })).toBe(false);
-    // They did not, and went overleaf together: the second row is reported on the next page.
-    expect(doc.pageBreakBefore(heading, { getFollowingNodesOnPage: () => [] })).toBe(true);
-    // Nothing but a heading is ever moved.
-    expect(doc.pageBreakBefore({ text: 'Fuel' }, { getFollowingNodesOnPage: () => [] })).toBe(false);
+  test('a section heading starts the next page when the first row of its table was carried there', () => {
+    // One row is enough to judge by: the heading and that row are on the same page, or they are not.
+    for (const rows of [1, 3]) {
+      const doc = buildReportPdf(withHeading(rows)) as unknown as BreakBefore;
+      const heading = headingOf(doc);
+      const firstRow = (tables(doc as unknown as Record<string, unknown>)[0].body as Array<Array<Record<string, unknown>>>)[1][0];
+      // The row is named, so that pdfmake reports it on the page it really lands on.
+      expect(firstRow.id).toBe('row 0:1/1');
+      expect(heading.style).toEqual(['sectionHead', 'row-under row 0:1/1']);
+      expect(doc.pageBreakBefore(heading, { getFollowingNodesOnPage: () => [firstRow] })).toBe(false);
+      // The column headings and first row did not fit under it and went overleaf together.
+      expect(doc.pageBreakBefore(heading, { getFollowingNodesOnPage: () => [] })).toBe(true);
+    }
   });
 
-  test('a section heading over a one-row table is judged by the room left on the page', () => {
-    const doc = buildReportPdf(withHeading(1)) as unknown as BreakBefore;
-    const heading = headingOf(doc);
-    expect(heading.style).toBe('sectionHead');
-    const at = (verticalRatio: number) => ({ ...heading, startPosition: { pageInnerHeight: 702, verticalRatio } });
+  test('nothing but a heading is ever moved, and a heading with no table under it is left alone', () => {
+    const report = reportWith('Four winter tires');
+    report.pages[0].blocks.push({ type: 'heading', text: 'Notes' }, { type: 'note', text: 'None.' });
+    const doc = buildReportPdf(report) as unknown as BreakBefore;
     const none = { getFollowingNodesOnPage: () => [] };
-    expect(doc.pageBreakBefore(at(0.5), none)).toBe(false);
-    expect(doc.pageBreakBefore(at(0.85), none)).toBe(false); // about 105 points left: room for all three
-    expect(doc.pageBreakBefore(at(0.93), none)).toBe(true); // about 49 points left: the heading alone would stay
-  });
-
-  test('a heading over a table that opens with a long row asks for the room that row needs', () => {
-    const level = (description: string) => {
-      const report = reportWith(description);
-      report.pages[0].blocks.unshift({ type: 'heading', text: 'Vehicle expenses' });
-      return headingOf(buildReportPdf(report) as unknown as BreakBefore).headlineLevel as number;
-    };
-    expect(level('Four winter tires')).toBe(1);
-    expect(level('Brake work. '.repeat(35))).toBeGreaterThan(5);
+    expect(headingOf(doc).style).toBe('sectionHead');
+    expect(doc.pageBreakBefore(headingOf(doc), none)).toBe(false);
+    expect(doc.pageBreakBefore({ text: 'Fuel' }, none)).toBe(false);
   });
 });
 
@@ -224,17 +214,15 @@ describe('group headings in report PDFs', () => {
     expect(built).toMatchObject({ headerRows: 1, keepWithHeaderRows: 1 });
   });
 
-  test('one further down is marked, with the two rows after it, so that it can be recognised when stranded', () => {
+  test('one further down is tied to the row under it, and both are named', () => {
     const rows = body(buildReportPdf(grouped()));
-    // Rows: headings, Fuel, two fill-ups, Tires, the long row (and its continuation), Other.
-    expect(rows[4][0]).toMatchObject({ text: 'Tires' });
-    expect(rows[4][0].style).toContain('group 0:0:3');
-    expect(rows[5][0].style).toContain('after-group 0:0:3');
-    expect(rows[6][0].style).toContain('second-after-group 0:0:3');
-    // The marks name no style and are on one cell of each row only.
+    // Rows: headings, Fuel, two fill-ups, Tires, the long row, Other.
+    expect(rows[4][0]).toMatchObject({ text: 'Tires', id: 'row 0:0/4', style: ['group 0:0:3', 'row-under row 0:0/5'] });
+    expect(rows[5][0].id).toBe('row 0:0/5');
+    // The marks are on one cell of each row only.
     expect(rows[4][1].style).toBeUndefined();
     // The last heading has nothing under it to be kept with.
-    expect(rows[rows.length - 1][0].style ?? []).not.toContain('group 0:0:5');
+    expect(rows[rows.length - 1][0].style).toBeUndefined();
   });
 
   test('one left at the foot of a page is reported, and pdfmake is not asked to move it', () => {
@@ -243,53 +231,48 @@ describe('group headings in report PDFs', () => {
       pageBreakBefore(node: unknown, nodes: { getFollowingNodesOnPage(): unknown[] }): boolean;
     };
     const rows = body(doc as unknown as Record<string, unknown>);
-    const [tires, rowUnder, rowAfter] = [rows[4][0], rows[5][0], rows[6][0]];
-    const onItsPage = (...following: unknown[]) => ({ getFollowingNodesOnPage: () => following });
-    // The row under it fitted on its page: the row after that was tried there as well.
-    expect(doc.pageBreakBefore(tires, onItsPage(rowUnder, rowAfter))).toBe(false);
+    const [tires, rowUnder] = [rows[4][0], rows[5][0]];
+    // The row under it is on its page.
+    expect(doc.pageBreakBefore(tires, { getFollowingNodesOnPage: () => [rowUnder] })).toBe(false);
     expect(reported).toEqual([]);
-    // The heading itself was carried over (pdfmake still reports the page it was first tried on).
-    expect(doc.pageBreakBefore(tires, onItsPage())).toBe(false);
-    expect(reported).toEqual([]);
-    // The row under it was carried over: the row after that is reported on the next page.
-    // Moved by pdfmake during layout, the heading would leave an empty shaded band behind.
-    expect(doc.pageBreakBefore(tires, onItsPage(rowUnder))).toBe(false);
+    // The row under it was carried overleaf. Moved by pdfmake during layout, the heading would
+    // leave an empty shaded band behind, so it is only reported.
+    expect(doc.pageBreakBefore(tires, { getFollowingNodesOnPage: () => [] })).toBe(false);
     expect(reported).toEqual(['0:0:3']);
   });
 
-  test('one with a single row left under it in its table is judged by the room on the page', () => {
+  test('one whose name runs to several rows is judged by its last row and the row under that', () => {
     const report = grouped();
     const table = report.pages[0].blocks[0];
     if (table.type !== 'table') throw new Error('fixture');
-    table.rows = table.rows.slice(0, 5); // Fuel, two fill-ups, Tires, one row: nothing after it to mark
-    const reported: string[] = [];
-    const doc = buildReportPdf(report, { stranded: (key) => reported.push(key) }) as {
-      pageBreakBefore(node: unknown, nodes: { getFollowingNodesOnPage(): unknown[] }): boolean;
-    };
-    table.rows[4].cells[0].text = 'One tire';
-    const tires = body(buildReportPdf(report))[4][0];
-    expect(tires.style).toContain('group-by-room 0:0:3');
-    const at = (verticalRatio: number) => ({ ...tires, startPosition: { pageInnerHeight: 702, verticalRatio } });
-    doc.pageBreakBefore(at(0.5), { getFollowingNodesOnPage: () => [] });
-    expect(reported).toEqual([]);
-    doc.pageBreakBefore(at(0.97), { getFollowingNodesOnPage: () => [] });
-    expect(reported).toEqual(['0:0:3']);
+    table.rows[3].cells[0].text = 'Tires and everything to do with them. '.repeat(12); // about 460 characters: two rows
+    const rows = body(buildReportPdf(report));
+    // Rows: headings, Fuel, two fill-ups, Tires (4 and 5), the long row (6), Other.
+    expect(rows[4][0].style).toBeUndefined();
+    expect(rows[5][0].style).toEqual(['group 0:0:3', 'row-under row 0:0/6']);
+    // Told to start a page, it does so from its first row.
+    const moved = body(buildReportPdf(report, { startPage: new Set(['0:0:3']) }));
+    expect(moved[4][0].pageBreak).toBe('before');
+    expect(moved[5][0].pageBreak).toBeUndefined();
   });
 
-  test('one just above a heading that starts a page is left unmarked: it is known to be in order', () => {
-    // The row told to start a page is reported on its new page whatever came before it, which is
-    // how a stranded heading looks. Checked like the others, the heading above was moved as well.
+  test('a forced page break two rows below does not disturb the heading above', () => {
+    // Judged by the row after next, as it once was, that heading looked stranded as soon as the
+    // heading below it was given its page break, and was moved as well.
     const report = grouped();
     const table = report.pages[0].blocks[0];
     if (table.type !== 'table') throw new Error('fixture');
     const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text }, { text: '$10.00', align: 'right' as const }] });
-    table.rows = [table.rows[0], item('Fill-up'), table.rows[3], item('One tire'), table.rows[5], item('Sundry'), item('Sundry 2'), item('Sundry 3')];
-    // Rows of the table: Fuel 0, Fill-up 1, Tires 2, One tire 3, Other 4, three sundries.
-    const marksOn = (doc: Record<string, unknown>, row: number) => [body(doc)[row + 1][0].style ?? []].flat();
-    expect(marksOn(buildReportPdf(report), 2)).toContain('group 0:0:2');
-    const withOtherMoved = buildReportPdf(report, { startPage: new Set(['0:0:4']) });
-    expect(body(withOtherMoved)[5][0]).toMatchObject({ text: 'Other', pageBreak: 'before' });
-    expect(marksOn(withOtherMoved, 2).some((name) => String(name).startsWith('group'))).toBe(false);
+    table.rows = [table.rows[0], item('Fill-up'), table.rows[3], item('One tire'), table.rows[5], item('Sundry'), item('Sundry 2')];
+    const reported: string[] = [];
+    const doc = buildReportPdf(report, { startPage: new Set(['0:0:4']), stranded: (key) => reported.push(key) }) as {
+      pageBreakBefore(node: unknown, nodes: { getFollowingNodesOnPage(): unknown[] }): boolean;
+    };
+    const rows = body(doc as unknown as Record<string, unknown>);
+    expect(rows[5][0]).toMatchObject({ text: 'Other', pageBreak: 'before' });
+    // Tires (row 3) and its one expense (row 4) are on the same page; Other is on the next.
+    doc.pageBreakBefore(rows[3][0], { getFollowingNodesOnPage: () => [rows[4][0]] });
+    expect(reported).toEqual([]);
   });
 
   test('one named to start a page does so in every cell that prints, and is not reported again', () => {
@@ -297,7 +280,7 @@ describe('group headings in report PDFs', () => {
     const tires = body(doc)[4];
     expect(tires[0]).toMatchObject({ text: 'Tires', pageBreak: 'before' });
     expect(tires[1]).toMatchObject({ text: '$20.00', pageBreak: 'before' });
-    expect(tires[0].style ?? []).not.toContain('group 0:0:3');
+    expect(tires[0].style).toBeUndefined();
   });
 });
 

@@ -140,7 +140,8 @@ export function textInPieces(text: string, limit: number): string[] {
       continue;
     }
     let cut = 0;
-    for (const character of wholeCharacters(rest)) {
+    // (Looked for in the start of what is left, not all of it: a description can be very long.)
+    for (const character of wholeCharacters(rest.slice(0, limit * 4))) {
       // One "character" longer than a whole piece (letters piled with marks) is a piece of its own.
       if (cut + character.length > limit) { if (cut === 0) cut = character.length; break; }
       cut += character.length;
@@ -225,7 +226,7 @@ function tableNode(
   table: ReportTable,
   where = '',
   breaks: GroupHeadingBreaks = {},
-  markedOpenings: Map<string, OpeningState> = new Map(),
+  openings: Map<string, string> = new Map(),
 ): Record<string, unknown> {
   const roomy = isRoomy(table);
   const header = table.showHeader
@@ -240,24 +241,21 @@ function tableNode(
   const continued = new Set<number>();
   const groupsFirst = leadingGroupRows(table);
   let openingRows = 0; // the rows kept with the column headings: any group headings and the first row under them
-  /** Group headings further down the table that could be left at the foot of a page: body row, and key. */
-  const groupHeadings: Array<{ at: number; key: string; lines: number }> = [];
-  /** Body rows told to start a page. */
-  const startsPage = new Set<number>();
+  /** Group headings further down the table: the body row each ends on, and its key. */
+  const groupHeadings: Array<{ endsAt: number; key: string }> = [];
   table.rows.forEach((reportRow, rowIndex) => {
-    splitLongRow(reportRow, table, roomy).forEach((part, index) => {
+    const parts = splitLongRow(reportRow, table, roomy);
+    parts.forEach((part, index) => {
       if (index > 0) continued.add(body.length);
       const cells = bodyRow(part, table, roomy) as Array<Record<string, unknown>>;
-      const following = table.rows[rowIndex + 1];
-      if (reportRow.kind === 'group' && rowIndex > groupsFirst && index === 0 && following) {
+      if (reportRow.kind === 'group' && rowIndex > groupsFirst && index === 0 && table.rows[rowIndex + 1]) {
         const key = `${where}:${rowIndex}`;
         if (breaks.startPage?.has(key)) {
           // Every cell of the row (pdfmake moves a row to the next page cell by cell), though not
           // the placeholders under a spanning cell.
           for (const cell of cells) if (typeof cell.text === 'string') cell.pageBreak = 'before';
-          startsPage.add(body.length);
         } else {
-          groupHeadings.push({ at: body.length, key, lines: rowLines(following, table, roomy) });
+          groupHeadings.push({ endsAt: body.length + parts.length - 1, key });
         }
       }
       body.push(cells);
@@ -270,26 +268,15 @@ function tableNode(
   const openingText = table.rows.slice(0, groupsFirst + 1)
     .reduce((sum, reportRow) => sum + reportRow.cells.reduce((length, entry) => length + printableText(entry.text).length, 0), 0);
   if (openingText > MOST_OPENING_TEXT || openingRows > groupsFirst + 1) openingRows = 1;
-  // Marks for `pageBreakBefore` (see `buildReportPdf`), which is how a heading left at the foot of
-  // a page is recognised: on each such group heading, and on the two rows after it.
-  //
-  // A row told to start a page says nothing about the rows before it: it is reported on its new
-  // page whether or not they fitted, which is just how a stranded heading looks. Nor does it need
-  // to. The headings are dealt with in order down the report, so when a row was given its page
-  // break, no heading above it was stranded, and the break changes nothing above itself. A heading
-  // with such a row one or two rows below it is therefore left unmarked: it is known to be in order.
+  // For `pageBreakBefore` (see `buildReportPdf`): each such group heading is tied to the row under it.
   for (const heading of groupHeadings) {
-    if (startsPage.has(heading.at + 1) || startsPage.has(heading.at + 2)) continue;
-    const exact = mark(body[heading.at + 1], AFTER_GROUP + heading.key) && mark(body[heading.at + 2], SECOND_AFTER_GROUP + heading.key);
-    const cell = firstPrinting(body[heading.at]);
-    if (!cell) continue;
-    mark(body[heading.at], (exact ? GROUP_HEADING : GROUP_HEADING_BY_ROOM) + heading.key);
-    cell.headlineLevel = heading.lines;
+    const under = named(body[heading.endsAt + 1], `${where}/${heading.endsAt + 1}`);
+    const cell = under && named(body[heading.endsAt], `${where}/${heading.endsAt}`) ? firstPrinting(body[heading.endsAt]) : undefined;
+    if (cell) cell.style = [GROUP_HEADING + heading.key, ROW_UNDER + under];
   }
-  // ...and on the first row after those that open the table.
-  const afterOpening = header.length + openingRows;
-  if (startsPage.has(afterOpening)) markedOpenings.set(where, 'in order');
-  else if (mark(body[afterOpening], AFTER_OPENING + where)) markedOpenings.set(where, 'marked');
+  // ...and the section heading over this table, to the first of its rows.
+  const opening = named(body[header.length], `${where}/${header.length}`);
+  if (opening) openings.set(where, opening);
   const node = {
     table: {
       // The column headings are never left at the foot of a page with no row under them, nor is a
@@ -319,69 +306,36 @@ function tableNode(
   };
 }
 
-/**
- * Room, in points, that a section heading needs beneath its top edge to be worth starting on a
- * page: the heading, the column headings of the table under it, and that table's first row.
- * (The column headings are kept with the first row, so without the room both go to the next
- * page and the heading would be left behind on its own.)
- */
-const HEADING_PT = 34;
 /*
- * Marks for `pageBreakBefore`. pdfmake hands that function a node's `style` and little else, so the
- * marks travel as style names; they name no real style and change nothing about how a cell looks.
- * Each is followed by a key: the table's place in the report, and for a group heading its row.
+ * Marks for `pageBreakBefore`. pdfmake hands that function a node's `id` and `style` and little
+ * else, so the marks travel as style names; they name no real style and change nothing about how
+ * a cell looks.
  */
-/** A group heading inside a table whose two following rows are marked too. */
+/** On a group heading inside a table: its key (the table's place in the report, and the row). */
 const GROUP_HEADING = 'group ';
-/** A group heading with fewer than two rows after it in its table: judged by the room left on the page. */
-const GROUP_HEADING_BY_ROOM = 'group-by-room ';
-const AFTER_GROUP = 'after-group ';
-const SECOND_AFTER_GROUP = 'second-after-group ';
-/** On a section heading: the table it stands over. */
-const OPENS = 'opens ';
-/** The first row after those that open a table (which are kept with its column headings). */
-const AFTER_OPENING = 'after-opening ';
-/** On a section heading that needs no check: the rows that open its table are known to have fitted under it. */
-const IN_ORDER = 'in-order';
-/** What a table could say about the rows that open it: marked for the check, or known to be in order. */
-type OpeningState = 'marked' | 'in order';
+/** On any heading: the `id` of the first row under it. */
+const ROW_UNDER = 'row-under ';
 
 /** The first cell of a row that prints something: pdfmake tells `pageBreakBefore` about no others. */
 function firstPrinting(row: Array<Record<string, unknown>> | undefined): Record<string, unknown> | undefined {
   return row?.find((cell) => typeof cell.text === 'string' && cell.text !== '');
 }
 
-/** Put a mark on a row. False when there is no such row, or nothing in it prints. */
-function mark(row: Array<Record<string, unknown>> | undefined, name: string): boolean {
+/**
+ * Give a row a name (an `id` on its first printing cell) and return it; undefined when there is
+ * no such row or nothing in it prints. A named node is the one kind pdfmake reports on the page
+ * it finally lands on: for any other row that was carried to the next page, it reports the page
+ * the row was first tried on.
+ */
+function named(row: Array<Record<string, unknown>> | undefined, name: string): string | undefined {
   const cell = firstPrinting(row);
-  if (!cell) return false;
-  cell.style = [...(Array.isArray(cell.style) ? cell.style : []), name];
-  return true;
+  if (!cell) return undefined;
+  if (typeof cell.id !== 'string') cell.id = `row ${name}`;
+  return cell.id as string;
 }
 
 function marksOf(style: unknown): string[] {
   return (Array.isArray(style) ? style : [style]).filter((entry): entry is string => typeof entry === 'string');
-}
-const COLUMN_HEADINGS_PT = 18;
-const ROW_PT = 8;
-const LINE_PT = 12;
-
-/**
- * About how many lines a row takes. Only used where a heading cannot be judged by what pdfmake
- * did with the rows under it (a table of one row): there, by the room left on the page.
- */
-function rowLines(reportRow: ReportRow, table: ReportTable, roomy: boolean): number {
-  const [printedFirst] = splitLongRow(reportRow, table, roomy);
-  let columnIndex = 0;
-  let lines = 1;
-  for (const entry of printedFirst.cells) {
-    const column = (entry.colSpan ?? 1) === 1 ? table.columns[columnIndex] : undefined;
-    columnIndex += entry.colSpan ?? 1;
-    // Ordinary text runs to 50 characters or more a line in the description column of a roomy table.
-    const perLine = roomy && column?.width === 'fill' ? 50 : 14;
-    lines = Math.max(lines, Math.ceil(printableText(entry.text).length / perLine));
-  }
-  return lines;
 }
 
 /** How many rows open a table as group headings ("Fuel", "Office supplies") before its first ordinary row. */
@@ -390,40 +344,24 @@ function leadingGroupRows(table: ReportTable): number {
   return first === -1 ? table.rows.length : first;
 }
 
-/**
- * A generous count of the lines taken by what opens a table and is kept together with its column
- * headings: any group headings, and the first row under them.
- */
-function openingLines(table: ReportTable): number {
-  const roomy = isRoomy(table);
-  const groups = leadingGroupRows(table);
-  const first = table.rows[groups];
-  // Two lines' worth for each group heading: its own line and the space around it.
-  return groups * 2 + (first ? rowLines(first, table, roomy) : 1);
-}
-
-function headingNode(text: string, next: ReportBlock | undefined, whereNext: string, markedOpenings: ReadonlyMap<string, OpeningState>): Record<string, unknown> {
-  const opening = markedOpenings.get(whereNext);
+function headingNode(text: string, firstRowUnder: string | undefined): Record<string, unknown> {
   return {
     text: printableText(text),
-    // The second name is a mark for `pageBreakBefore`: the table this heading stands over, or that
-    // the heading is known to be in order.
-    style: opening === 'marked' ? ['sectionHead', OPENS + whereNext] : opening === 'in order' ? ['sectionHead', IN_ORDER] : 'sectionHead',
+    // The second name is a mark for `pageBreakBefore`: the first row of the table this heading stands over.
+    style: firstRowUnder ? ['sectionHead', ROW_UNDER + firstRowUnder] : 'sectionHead',
     margin: [0, 16, 0, 4],
-    // Also for `pageBreakBefore`, where the table is too short to be marked.
-    headlineLevel: next?.type === 'table' ? openingLines(next) : 1,
   };
 }
 
 /** The blocks of one sheet. Tables first: a heading is marked by what the table under it turned out to hold. */
 function blockNodes(blocks: ReportBlock[], pageIndex: number, breaks: GroupHeadingBreaks): Array<Record<string, unknown>> {
-  const markedOpenings = new Map<string, OpeningState>();
+  const openings = new Map<string, string>();
   const where = (blockIndex: number) => `${pageIndex}:${blockIndex}`;
   const tableNodes = blocks.map((block, blockIndex) => (
-    block.type === 'table' ? tableNode(block, where(blockIndex), breaks, markedOpenings) : null
+    block.type === 'table' ? tableNode(block, where(blockIndex), breaks, openings) : null
   ));
   return blocks.map((block, blockIndex) => {
-    if (block.type === 'heading') return headingNode(block.text, blocks[blockIndex + 1], where(blockIndex + 1), markedOpenings);
+    if (block.type === 'heading') return headingNode(block.text, openings.get(where(blockIndex + 1)));
     if (block.type === 'note') return { text: printableText(block.text), style: 'note', margin: [0, 6, 0, 0] };
     return tableNodes[blockIndex] as Record<string, unknown>;
   });
@@ -451,39 +389,24 @@ export function buildReportPdf(report: ReportDoc, breaks: GroupHeadingBreaks = {
     content,
     // A heading is never left at the foot of a page with the rows it heads overleaf.
     //
-    // How one is recognised: pdfmake lays rows out one after another and reports, for each, the
-    // page it was first tried on, even when the row did not fit there and went to the next. So
-    // when the row under a heading fitted on the heading's page, the row after that one was tried
-    // on that page too, and is reported there. When it is reported on a later page instead, the
-    // row under the heading was carried over, and the heading was left behind.
+    // How one is recognised: the heading and the first row under it are on different pages. Both
+    // are named (see `named`), so pdfmake reports each on the page it really ends up on.
     //
     // A section heading is then moved by pdfmake (returning true starts it on the next page). A
     // group heading inside a table ("Fuel", with its total) is only reported: moved here, pdfmake
     // leaves an empty shaded band where the row was. The report is built again with that heading
     // starting a page (`GroupHeadingBreaks`).
     pageBreakBefore: (
-      node: {
-        style?: unknown;
-        headlineLevel?: number;
-        startPosition?: { pageInnerHeight: number; verticalRatio: number };
-      },
-      nodes: { getFollowingNodesOnPage(): Array<{ style?: unknown }> },
+      node: { style?: unknown },
+      nodes: { getFollowingNodesOnPage(): Array<{ id?: unknown }> },
     ) => {
       const marks = marksOf(node.style);
-      const onThisPage = (name: string) => nodes.getFollowingNodesOnPage().some((following) => marksOf(following.style).includes(name));
-      // Where a table is too short to carry the marks: by the room left under the heading, generously.
-      const roomLeft = node.startPosition ? node.startPosition.pageInnerHeight * (1 - node.startPosition.verticalRatio) : Infinity;
-      const rowUnder = ROW_PT + (node.headlineLevel ?? 1) * LINE_PT;
-
-      if (marks.includes('sectionHead')) {
-        if (marks.includes(IN_ORDER)) return false;
-        const table = marks.find((name) => name.startsWith(OPENS))?.slice(OPENS.length);
-        return table === undefined ? roomLeft < HEADING_PT + COLUMN_HEADINGS_PT + rowUnder : !onThisPage(AFTER_OPENING + table);
-      }
-      const exact = marks.find((name) => name.startsWith(GROUP_HEADING))?.slice(GROUP_HEADING.length);
-      if (exact !== undefined && onThisPage(AFTER_GROUP + exact) && !onThisPage(SECOND_AFTER_GROUP + exact)) breaks.stranded?.(exact);
-      const byRoom = marks.find((name) => name.startsWith(GROUP_HEADING_BY_ROOM))?.slice(GROUP_HEADING_BY_ROOM.length);
-      if (byRoom !== undefined && roomLeft < ROW_PT + LINE_PT + rowUnder) breaks.stranded?.(byRoom);
+      const rowUnder = marks.find((name) => name.startsWith(ROW_UNDER))?.slice(ROW_UNDER.length);
+      if (rowUnder === undefined) return false;
+      const stranded = !nodes.getFollowingNodesOnPage().some((following) => following.id === rowUnder);
+      if (marks.includes('sectionHead')) return stranded;
+      const group = marks.find((name) => name.startsWith(GROUP_HEADING))?.slice(GROUP_HEADING.length);
+      if (stranded && group !== undefined) breaks.stranded?.(group);
       return false;
     },
     footer: (currentPage: number, pageCount: number) => ({
