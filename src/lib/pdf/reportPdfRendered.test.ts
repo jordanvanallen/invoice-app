@@ -276,6 +276,45 @@ describe.skipIf(!pdftotextAvailable())('two group headings near the foot of a pa
   });
 });
 
+describe.skipIf(!pdftotextAvailable())('a section whose first expense is a long one', () => {
+  test('keeps its headings with the start of that expense, at every place a page can turn', async () => {
+    // The first expense under "Computer & equipment" was a receipt with a 600-character web address.
+    // Counted whole, it made the opening of the table look too long to keep together, and the
+    // section heading, column headings and type heading were left at the foot of a page.
+    const stranded: string[] = [];
+    let turned = 0;
+    const receipt = `Receipt: https://receipts.example.com/${'a1b2c3d4e5'.repeat(58)} URLEND`;
+    for (let filler = 24; filler <= 42; filler += 1) {
+      const columns = [{ header: 'Date', width: 'fit' as const }, { header: 'Description', width: 'fill' as const }, { header: 'Amount', width: 'fit' as const, align: 'right' as const }];
+      const item = (text: string) => ({ kind: 'normal' as const, cells: [{ text: 'Jun 1, 2026' }, { text }, { text: '$1.00', align: 'right' as const }] });
+      const bytes = await reportPdfBytes({
+        byline: 'Review fixture', rangeLabel: 'All time',
+        pages: [{ title: 'Detail', blocks: [
+          { type: 'heading', text: 'Vehicle expenses' },
+          { type: 'table', showHeader: true, columns, rows: Array.from({ length: filler }, (_, index) => item(`Fill-up ${index + 1}`)) },
+          { type: 'heading', text: 'General/Admin expenses' },
+          { type: 'table', showHeader: true, columns, rows: [
+            { kind: 'group', cells: [{ text: 'Computer & equipment', colSpan: 2 }, { text: '$3.00', align: 'right' }] },
+            item(receipt), item('Cable'), item('Mouse'),
+          ] },
+        ] }],
+      });
+      const text = pdfText(bytes, '-layout');
+      expect(text).toContain('URLEND');
+      const pages = text.split('\f').map((page) => (
+        page.split('\n').map((line) => line.trim()).filter((line) => line !== '' && !/^Page \d+ of \d+$/.test(line))
+      )).filter((lines) => lines.length > 0);
+      if (pages.length > 1) turned += 1;
+      pages.slice(0, -1).forEach((lines, index) => {
+        const last = lines[lines.length - 1];
+        if (/^(General\/Admin expenses|Computer & equipment\b.*|Date\s+Description\s+Amount)$/.test(last)) stranded.push(`${filler} fill-ups: page ${index + 1} ends with "${last}"`);
+      });
+    }
+    expect(turned, 'the fixture does turn a page at some lengths').toBeGreaterThan(5);
+    expect(stranded).toEqual([]);
+  });
+});
+
 describe.skipIf(!pdftotextAvailable())('three types of 19, 1 and 3 expenses', () => {
   test('never take a third page, however the first page fills', async () => {
     // Repairing the third heading once made the second look stranded, and gave it a page of its own.

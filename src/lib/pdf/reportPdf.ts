@@ -115,7 +115,7 @@ function isRoomy(table: ReportTable): boolean {
 const LONGEST_CELL = 300;
 const LONGEST_ROOMY_CELL = 450;
 /** The most text, in characters, in the rows kept together with a table's column headings. */
-const MOST_OPENING_TEXT = 600;
+const MOST_OPENING_TEXT = 900;
 /** About the width of the widest letters at the body text size. */
 const WIDEST_LETTER_PT = 9;
 
@@ -241,6 +241,8 @@ function tableNode(
   const continued = new Set<number>();
   const groupsFirst = leadingGroupRows(table);
   let openingRows = 0; // the rows kept with the column headings: any group headings and the first row under them
+  let openingText = 0; // the characters in those rows
+  let openingHeadingSplit = false; // one of those group headings runs to more than one row
   /** Group headings further down the table: the body row each ends on, and its key. */
   const groupHeadings: Array<{ endsAt: number; key: string }> = [];
   table.rows.forEach((reportRow, rowIndex) => {
@@ -259,15 +261,19 @@ function tableNode(
         }
       }
       body.push(cells);
-      if (rowIndex < groupsFirst || (rowIndex === groupsFirst && index === 0)) openingRows += 1;
+      if (rowIndex < groupsFirst || (rowIndex === groupsFirst && index === 0)) {
+        openingRows += 1;
+        openingText += part.cells.reduce((length, entry) => length + entry.text.length, 0);
+        if (rowIndex < groupsFirst && parts.length > 1) openingHeadingSplit = true;
+      }
     });
   });
   // Kept together, those rows must fit on a page between them, or pdfmake leaves the last of
-  // them out of the PDF. With a great deal of text in them (a type named in a paragraph, which
-  // is itself continued over several rows) only the first row is kept with the column headings.
-  const openingText = table.rows.slice(0, groupsFirst + 1)
-    .reduce((sum, reportRow) => sum + reportRow.cells.reduce((length, entry) => length + printableText(entry.text).length, 0), 0);
-  if (openingText > MOST_OPENING_TEXT || openingRows > groupsFirst + 1) openingRows = 1;
+  // them out of the PDF. Ordinarily they do with room to spare: each is one printed row, and a
+  // long first expense counts only for the row it starts in (the rest of it follows in rows of
+  // its own). With a group heading that itself runs to several rows (a type named in a
+  // paragraph), or a great deal of text in all, only the first row is kept with the column headings.
+  if (openingHeadingSplit || openingText > MOST_OPENING_TEXT) openingRows = 1;
   // For `pageBreakBefore` (see `buildReportPdf`): each such group heading is tied to the row under it.
   for (const heading of groupHeadings) {
     const under = named(body[heading.endsAt + 1], `${where}/${heading.endsAt + 1}`);
