@@ -1,7 +1,10 @@
+import { wholeCharacters } from './breakableText';
+import { CJK_FONT_COVERAGE, EMOJI_FONT_COVERAGE } from './fontCoverageData';
+
 /**
- * The characters the font built into the PDFs (Roboto) can draw, as inclusive
- * code-point ranges. Anything else comes out of pdfmake as an empty box.
- * Measured from the font itself; fontCoverage.test.ts checks it still matches.
+ * The characters the PDFs' main font (Roboto) can draw, as inclusive
+ * code-point ranges. Measured from the font itself; fontCoverage.test.ts
+ * checks it still matches.
  */
 export const PDF_FONT_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x20, 0x7e], [0xa0, 0x17f], [0x18f, 0x18f], [0x192, 0x192], [0x1a0, 0x1a1], [0x1af, 0x1b0],
@@ -23,19 +26,158 @@ export const PDF_FONT_RANGES: ReadonlyArray<readonly [number, number]> = [
 /** Line breaks, tabs and the other white space a PDF lays out rather than draws. */
 const LAID_OUT = /[\s\p{Cc}]/u; // \s includes the line and paragraph separators
 
-function drawn(codePoint: number): boolean {
-  return PDF_FONT_RANGES.some(([first, last]) => codePoint >= first && codePoint <= last);
+/**
+ * The fonts a PDF can be set in. Text is in the main font wherever that can
+ * draw it. What it cannot draw is looked for in the others, in this order:
+ * Chinese, Japanese and Korean writing (and a good many symbols and arrows),
+ * then emoji, which are printed in outline. They come with the app and are
+ * loaded when a PDF first needs them (see ./fallbackFonts).
+ */
+export type PdfFont = 'Roboto' | FallbackFont;
+export type FallbackFont = 'PdfCjk' | 'PdfEmoji';
+
+/** The file each extra font is read from, among the app's resources. */
+export const FALLBACK_FONT_FILES: Readonly<Record<FallbackFont, string>> = {
+  PdfCjk: 'NotoSansCJKsc-Regular.otf',
+  PdfEmoji: 'NotoEmoji-Regular.ttf',
+};
+
+/** Ranges of code points as a flat list: first, last, first, last, in order. */
+type Ranges = ArrayLike<number>;
+
+/** Read one of the lists in ./fontCoverageData. */
+export function decodeRanges(encoded: string): Uint32Array {
+  const tokens = encoded.split(' ');
+  const ranges = new Uint32Array(tokens.length * 2);
+  let last = -1;
+  tokens.forEach((token, index) => {
+    const [gap, length = '0'] = token.split('.');
+    const first = last + 1 + parseInt(gap, 36);
+    last = first + parseInt(length, 36);
+    ranges[index * 2] = first;
+    ranges[index * 2 + 1] = last;
+  });
+  return ranges;
+}
+
+/** The opposite of `decodeRanges`, for a sorted list of code points. */
+export function encodeRanges(codePoints: readonly number[]): string {
+  const tokens: string[] = [];
+  let last = -1;
+  for (let index = 0; index < codePoints.length; index += 1) {
+    const first = codePoints[index];
+    let end = first;
+    while (codePoints[index + 1] === end + 1) { end += 1; index += 1; }
+    const gap = (first - last - 1).toString(36);
+    tokens.push(end === first ? gap : `${gap}.${(end - first).toString(36)}`);
+    last = end;
+  }
+  return tokens.join(' ');
+}
+
+function within(ranges: Ranges, codePoint: number): boolean {
+  let low = 0;
+  let high = ranges.length / 2 - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (codePoint < ranges[middle * 2]) high = middle - 1;
+    else if (codePoint > ranges[middle * 2 + 1]) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+const ROBOTO: Ranges = PDF_FONT_RANGES.flat();
+let extra: Array<{ font: FallbackFont; ranges: Ranges }> | undefined;
+
+/** The fonts in the order they are tried, each with a test for one code point. */
+function fonts(): Array<{ font: PdfFont; ranges: Ranges }> {
+  extra ??= [
+    { font: 'PdfCjk', ranges: decodeRanges(CJK_FONT_COVERAGE) },
+    { font: 'PdfEmoji', ranges: decodeRanges(EMOJI_FONT_COVERAGE) },
+  ];
+  return [{ font: 'Roboto', ranges: ROBOTO }, ...extra];
 }
 
 /**
- * Whether every character of `text` will show in a PDF. False for Chinese,
- * Japanese, Korean, Arabic, Hebrew and so on, for emoji, and for the rarer
- * symbols and accents the font lacks.
+ * The code points of one character (see `wholeCharacters`) that a font has to
+ * hold for it to be drawn. Not white space, and not the variation selectors
+ * that only say "as an emoji" or "as text": those are read together with the
+ * character before them, whatever the font.
+ */
+function drawnCodePoints(character: string): number[] {
+  const codePoints: number[] = [];
+  for (const part of character) {
+    if (LAID_OUT.test(part)) continue;
+    const codePoint = part.codePointAt(0) ?? 0;
+    if (codePoint >= 0xfe00 && codePoint <= 0xfe0f) continue;
+    codePoints.push(codePoint);
+  }
+  return codePoints;
+}
+
+/**
+ * The font one character is set in, and whether that font draws all of it.
+ * A character is kept in one font: a flag, a family or a thumb with its skin
+ * tone is several code points drawn as one picture, and an accent belongs
+ * with its letter. Where no font holds all of it, it goes to the font that
+ * draws its first part, so that much at least shows.
+ */
+function fontOf(character: string): { font: PdfFont; whole: boolean } {
+  const codePoints = drawnCodePoints(character);
+  if (codePoints.length === 0) return { font: 'Roboto', whole: true };
+  const tried = fonts();
+  for (const { font, ranges } of tried) {
+    if (codePoints.every((codePoint) => within(ranges, codePoint))) return { font, whole: true };
+  }
+  for (const { font, ranges } of tried) {
+    if (within(ranges, codePoints[0])) return { font, whole: false };
+  }
+  return { font: 'Roboto', whole: false };
+}
+
+/** Text the main font draws all of: the usual case, answered without looking any further. */
+const PLAIN = /^[\x20-\x7e\s]*$/;
+
+/**
+ * Whether every character of `text` will show in a PDF. False for Arabic,
+ * Hebrew, Thai, the Indian scripts and so on, and for the rarer symbols none
+ * of the fonts hold: those come out as empty boxes.
  */
 export function pdfFontCovers(text: string): boolean {
-  for (const character of text) {
-    if (LAID_OUT.test(character)) continue;
-    if (!drawn(character.codePointAt(0) ?? 0)) return false;
+  if (PLAIN.test(text)) return true;
+  return wholeCharacters(text).every((character) => fontOf(character).whole);
+}
+
+/** Whether the main font alone draws all of `text`. */
+export function mainFontCovers(text: string): boolean {
+  if (PLAIN.test(text)) return true;
+  for (const part of text) {
+    if (!LAID_OUT.test(part) && !within(ROBOTO, part.codePointAt(0) ?? 0)) return false;
   }
   return true;
+}
+
+/** A stretch of text in one font. `font` is left out for the main font. */
+export interface FontRun {
+  text: string;
+  font?: FallbackFont;
+}
+
+/**
+ * `text` as stretches each set in one font, in order; joined, they are `text`
+ * again. White space stays in the main font even between two emoji: a space
+ * in the emoji font is as wide as a picture.
+ */
+export function fontRuns(text: string): FontRun[] {
+  if (mainFontCovers(text)) return [{ text }];
+  const runs: FontRun[] = [];
+  for (const character of wholeCharacters(text)) {
+    const { font } = fontOf(character);
+    const last = runs[runs.length - 1];
+    const sameFont = last !== undefined && (last.font ?? 'Roboto') === font;
+    if (sameFont) last.text += character;
+    else runs.push(font === 'Roboto' ? { text: character } : { text: character, font });
+  }
+  return runs;
 }

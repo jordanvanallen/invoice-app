@@ -1,0 +1,134 @@
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import type { ReportDoc } from '../report/reportDoc';
+import type { ExpenseSnapshot } from '../expense/types';
+
+/**
+ * Chinese, Japanese, Korean and emoji in the finished PDFs. The app reads the
+ * fonts for them from its resources; here that read is answered from the
+ * same files in the repository.
+ */
+const fontsReadable = vi.hoisted(() => ({ reads: [] as string[] }));
+vi.mock('@tauri-apps/plugin-fs', () => ({
+  readFile: async (path: string) => {
+    fontsReadable.reads.push(path);
+    return new Uint8Array(readFileSync(join('src-tauri/resources/fonts', basename(path))));
+  },
+}));
+
+function pdftotextAvailable(): boolean {
+  try {
+    execFileSync('pdftotext', ['-v'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function pdfText(bytes: Uint8Array): string {
+  const dir = mkdtempSync(join(tmpdir(), 'invoice-font-pdf-'));
+  try {
+    const file = join(dir, 'report.pdf');
+    writeFileSync(file, bytes);
+    return execFileSync('pdftotext', ['-raw', file, '-'], { encoding: 'utf8' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** The fonts a PDF carries, by the names written in it. */
+function fontsIn(bytes: Uint8Array): string[] {
+  const source = new TextDecoder('latin1').decode(bytes);
+  return [...new Set([...source.matchAll(/\/BaseFont \/[A-Z]+\+([A-Za-z-]+)/g)].map((match) => match[1]))].sort();
+}
+
+function report(description: string, client = '北京汽车检测有限公司'): ReportDoc {
+  return {
+    byline: `${client} · prepared 2026-12-15`,
+    rangeLabel: 'Calendar year 2026',
+    pages: [{
+      title: 'Expenses',
+      blocks: [{
+        type: 'table',
+        showHeader: true,
+        columns: [
+          { header: 'Date', width: 'fit' }, { header: 'Description', width: 'fill' },
+          { header: 'Report', width: 'fit' }, { header: 'Amount', width: 'fit', align: 'right' },
+        ],
+        rows: [
+          { kind: 'group', cells: [{ text: 'Fuel ⛽', colSpan: 3 }, { text: '$371.23', align: 'right' }] },
+          { kind: 'normal', cells: [{ text: 'Jun 1, 2026' }, { text: description }, { text: '7-2026' }, { text: '$371.23', align: 'right' }] },
+          { kind: 'total', cells: [{ text: 'Total', colSpan: 3 }, { text: '$371.23', align: 'right' }] },
+        ],
+      }],
+    }],
+  };
+}
+
+beforeEach(() => {
+  fontsReadable.reads.length = 0;
+});
+
+describe('a PDF with text the main font cannot draw', () => {
+  test('carries the fonts that can, read from the app\'s resources', async () => {
+    const { reportPdfBytes } = await import('./generate');
+    const bytes = await reportPdfBytes(report('東京 → 大阪 トヨタ 현대자동차 👍'));
+    expect(fontsIn(bytes)).toEqual(['NotoEmoji-Regular', 'NotoSansCJKsc-Regular', 'Roboto-Medium', 'Roboto-Regular']);
+    expect(fontsReadable.reads.sort()).toEqual(['pdf-fonts/NotoEmoji-Regular.ttf', 'pdf-fonts/NotoSansCJKsc-Regular.otf']);
+
+    // The files are large: a second PDF does not read them again.
+    await reportPdfBytes(report('再次 👍'));
+    expect(fontsReadable.reads).toHaveLength(2);
+  });
+
+  test('an ordinary PDF reads no font and carries only the main one', async () => {
+    const { reportPdfBytes } = await import('./generate');
+    const bytes = await reportPdfBytes(report('Four winter tires', 'North Star Inspections'));
+    // (The heading "Fuel ⛽" is in the fixture: take it out for this one.)
+    const plain = report('Four winter tires', 'North Star Inspections');
+    (plain.pages[0].blocks[0] as { rows: Array<{ cells: Array<{ text: string }> }> }).rows[0].cells[0].text = 'Fuel';
+    fontsReadable.reads.length = 0;
+    expect(fontsIn(await reportPdfBytes(plain))).toEqual(['Roboto-Medium', 'Roboto-Regular']);
+    expect(fontsReadable.reads).toEqual([]);
+    expect(bytes.length).toBeGreaterThan(1000);
+  });
+
+  test('an invoice, an expense report: every kind of PDF is made the same way', async () => {
+    const { expensePdfBytes } = await import('./generate');
+    const expense: ExpenseSnapshot = {
+      reportNumber: '7-2026', seq: 7, year: 2026, reportDate: '2026-07-15',
+      periodStart: '2026-07-01', periodEnd: '2026-07-15',
+      inspectorName: '田中 太郎', inspectorAddress: '123 Test Street',
+      inspectorNumber: '00000', logoDataUrl: '',
+      items: [{ position: 0, date: '2026-07-02', description: 'ガソリン ⛽', amountCents: 5_000 }],
+      totalCents: 5_000,
+    };
+    expect(fontsIn(await expensePdfBytes(expense))).toEqual(expect.arrayContaining(['NotoEmoji-Regular', 'NotoSansCJKsc-Regular']));
+  });
+});
+
+describe.skipIf(!pdftotextAvailable())('that text in the finished PDF', () => {
+  test('reads back as it was typed', async () => {
+    const { reportPdfBytes } = await import('./generate');
+    const text = pdfText(await reportPdfBytes(report('東京 → 大阪 トヨタ 현대자동차')));
+    expect(text).toContain('北京汽车检测有限公司');
+    expect(text).toContain('東京 → 大阪 トヨタ 현대자동차');
+    expect(text).toMatch(/7-2026\s+\$371\.23/);
+  });
+
+  test.each([
+    ['a long description in Chinese', '这是一个很长的中文描述用来测试自动换行。'.repeat(120), '很', 120],
+    ['a long run of emoji', '👍'.repeat(700), '👍', 700],
+    ['long text in a mix of scripts', 'Brake work 刹车维修 ブレーキ 브레이크 🚗 '.repeat(90), '🚗', 90],
+  ])('%s is all there, with its amount beside it', async (_label, body, character, times) => {
+    const { reportPdfBytes } = await import('./generate');
+    const text = pdfText(await reportPdfBytes(report(`STARTMARK ${body} ENDMARK`)));
+    expect(text).toContain('STARTMARK');
+    expect(text).toContain('ENDMARK');
+    expect(text, 'its amount beside it, not only in the totals').toMatch(/7-2026\s+\$371\.23/);
+    expect(text.split(character).length - 1, `every ${character}`).toBe(times);
+  });
+});

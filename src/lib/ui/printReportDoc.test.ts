@@ -126,7 +126,18 @@ describe('printing a report', () => {
     });
     await printReport({ ...job(), openingAsPdf: () => order.push('note shown'), notOpeningAsPdf: () => order.push('note withdrawn') }, noViewer);
     // The print window holds the page still while it is open; the note must not sit under it.
-    expect(order).toEqual(['note shown', 'note withdrawn', 'screen updated', 'print window']);
+    expect(order).toEqual(['note shown', 'screen updated', 'note withdrawn', 'screen updated', 'print window']);
+  });
+
+  test('the note is on the screen before the PDF is made, which can hold a long report\'s page still', async () => {
+    const order: string[] = [];
+    const { routes: slow } = routes({
+      painted: async () => { order.push('screen updated'); },
+      pdfBytes: async () => { order.push('PDF made'); return new Uint8Array([37, 80, 68, 70]); },
+      openPdf: async () => { order.push('PDF opened'); },
+    });
+    await printReport({ ...job(), openingAsPdf: () => order.push('note shown') }, slow);
+    expect(order).toEqual(['note shown', 'screen updated', 'PDF made', 'PDF opened']);
   });
 
   test('when the app’s own print is refused as well, the failure is reported', async () => {
@@ -150,9 +161,15 @@ describe('which reports print through the PDF viewer', () => {
   });
 
   test('a report with text the PDF cannot draw is printed from the app, with every character', () => {
-    expect(printsViaPdf(MAC, true, reportWith('李四 Auto'))).toBe(false);
-    expect(printsViaPdf(MAC, true, reportWith('Paid in full 👍'))).toBe(false);
+    expect(printsViaPdf(MAC, true, reportWith('شركة السيارات'))).toBe(false);
+    expect(printsViaPdf(MAC, true, reportWith('מוסך Auto'))).toBe(false);
     expect(printsViaPdf(MAC, true, reportWith('Garage Côté & Fils'))).toBe(true);
+  });
+
+  test('Chinese, Japanese and Korean names and emoji are text the PDF can draw', () => {
+    expect(printsViaPdf(MAC, true, reportWith('李四 Auto'))).toBe(true);
+    expect(printsViaPdf(MAC, true, reportWith('トヨタ 현대'))).toBe(true);
+    expect(printsViaPdf(MAC, true, reportWith('Paid in full 👍'))).toBe(true);
   });
 });
 

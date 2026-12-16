@@ -43,9 +43,10 @@ export interface PrintRoutes {
  * not repeat a table's column headings on the pages a long table continues
  * onto; the generated PDF does. The Windows webview repeats them itself.
  *
- * Not for a report with text the PDF's font cannot draw (a Chinese client
- * name, an emoji): the app's own print shows every character, so that report
- * is printed from the app, complete, without the repeated headings.
+ * Not for a report with text the PDF's fonts cannot draw (Arabic, Hebrew,
+ * Thai and so on; Chinese, Japanese, Korean and emoji they can): the app's
+ * own print shows every character, so that report is printed from the app,
+ * complete, without the repeated headings.
  */
 export function printsViaPdf(userAgent: string, insideApp: boolean, report: ReportDoc): boolean {
   return insideApp && isWebKitEngine(userAgent) && pdfFontCovers(reportText(report));
@@ -63,17 +64,23 @@ function reportText(report: ReportDoc): string {
   return pieces.join('\n');
 }
 
+/** The longest the page is waited on to paint. */
+const PAINT_WAIT_MS = 150;
+
 const appRoutes: PrintRoutes = {
   viaPdf: (report) => printsViaPdf(navigator.userAgent, isTauri(), report),
   snapshot: (element) => element.cloneNode(true) as HTMLElement,
   // Loaded when first needed: the PDF builder is large and most visits never print.
-  pdfBytes: async (report) => (await import('../pdf/generate')).reportPdfBytes(report),
+  // (Every character or nothing: without its fonts the report is printed from the app instead.)
+  pdfBytes: async (report) => (await import('../pdf/generate')).reportPdfBytes(report, true),
   // The PDF travels as the request's body, not as a list of numbers: a long report is megabytes.
   openPdf: (bytes, fileName) => invoke('open_pdf_for_printing', bytes, { headers: { 'file-name': fileName } }),
   printElement: (element) => printElement(element),
   painted: () => new Promise((resolve) => {
-    if (typeof requestAnimationFrame === 'undefined') resolve();
-    else requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    if (typeof requestAnimationFrame === 'undefined') { resolve(); return; }
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    // (A window that is hidden paints nothing: do not wait on it.)
+    setTimeout(resolve, PAINT_WAIT_MS);
   }),
 };
 
@@ -96,6 +103,8 @@ export async function printReport(job: PrintJob, routes: PrintRoutes = appRoutes
   const asAsked = routes.snapshot(job.element);
   job.openingAsPdf?.();
   try {
+    // Making a long report's PDF holds the page still for a moment: let the note show first.
+    await routes.painted();
     await routes.openPdf(await routes.pdfBytes(job.report), job.fileName);
     return 'pdf';
   } catch {

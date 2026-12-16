@@ -13,7 +13,7 @@ import { getInvoiceFolder } from '../stores/prefs';
 import type { ReportDoc } from '../report/reportDoc';
 import { buildReportPdf } from './reportPdf';
 import { errorMessage } from '../ui/errorMessage';
-import { withBreakableText } from './breakableText';
+import { printable, provideFonts, type FontRegistry } from './fallbackFonts';
 import { isTauri } from '@tauri-apps/api/core';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -21,9 +21,22 @@ import { isTauri } from '@tauri-apps/api/core';
 // exposed under `.default` via ESM interop. Assign it as pdfmake's virtual FS.
 (pdfMake as any).vfs = (vfsModule as any).default ?? vfsModule;
 
-/** Generate PDF bytes from a pdfmake doc. pdfmake 0.3 returns a Promise (no callback). */
-async function docBytes(doc: unknown): Promise<Uint8Array> {
-  const buf = await (pdfMake.createPdf(withBreakableText(doc) as TDocumentDefinitions) as any).getBuffer();
+/**
+ * Generate PDF bytes from a pdfmake doc. pdfmake 0.3 returns a Promise (no callback).
+ *
+ * Text the main font cannot draw (Chinese, Japanese, Korean, emoji) is set in
+ * fonts read from the app's resources when first needed. If they cannot be
+ * read the PDF is still made, with boxes for those characters, unless
+ * `everyCharacter` is asked for: then it is an error, for a caller that has
+ * another way to show the text (see `printReport`).
+ */
+async function docBytes(doc: unknown, everyCharacter = false): Promise<Uint8Array> {
+  let ready = printable(doc);
+  if (ready.fonts.length > 0 && !(await provideFonts(pdfMake as unknown as FontRegistry, ready.fonts))) {
+    if (everyCharacter) throw new Error('The fonts for this text could not be loaded.');
+    ready = printable(doc, true);
+  }
+  const buf = await (pdfMake.createPdf(ready.doc as TDocumentDefinitions) as any).getBuffer();
   return buf instanceof Uint8Array ? buf : new Uint8Array(buf);
 }
 
@@ -51,34 +64,35 @@ export interface SaveResult {
  * desktop app: inside it, the Mac webview stalls the whole window on a download.
  */
 function savePdfDoc(doc: unknown, fileName: string, subFolder?: string): Promise<SaveResult> {
-  return savePdf(async () => ({ bytes: await docBytes(doc), doc }), fileName, subFolder);
+  return savePdf(() => docBytes(doc), fileName, subFolder);
 }
 
 /**
- * How long, and how many times, a report is laid out again to keep its group headings off the
- * foot of a page. Each layout fixes the first heading left there. A year's expenses need one to
- * three; a list of well over a thousand, with a heading at nearly every page turn, can need
- * dozens. Past the limit the PDF is given as it stands: complete, with a heading or two possibly
- * last on a page, rather than keep the person waiting.
+ * How long, and how many times, a report is built again for the sake of a group heading that is
+ * printed in more than one row (a type named in a paragraph) and was left at the foot of a page.
+ * Past the limit the PDF is given as it stands: complete, with such a heading possibly last on a
+ * page, rather than keep the person waiting.
  */
 const MOST_REPORT_LAYOUTS = 24;
 const MOST_REPORT_LAYOUT_MS = 4000;
 
 /**
- * A report's PDF. It is laid out until no group heading ("Fuel", with its
- * total) is left as the last row on a page with its expenses overleaf: each
- * layout names the first such heading, and the next starts a page with it
- * (see `GroupHeadingBreaks`). Most reports need one layout; a long one a few.
+ * A report's PDF. No group heading ("Fuel", with its total) is left as the
+ * last row on a page with its expenses overleaf. pdfmake sees to that as it
+ * lays the report out (see `pageBreakBefore` in ./reportPdf), except for a
+ * heading printed in more than one row: each layout names the first such
+ * heading left there, and the next starts a page with it (see
+ * `GroupHeadingBreaks`). Hardly any report needs a second.
  */
-async function reportBytes(report: ReportDoc): Promise<{ bytes: Uint8Array; doc: unknown }> {
+async function reportBytes(report: ReportDoc, everyCharacter = false): Promise<Uint8Array> {
   const startPage = new Set<string>();
   const started = Date.now();
   for (let layout = 1; ; layout += 1) {
     let firstStranded: string | null = null;
     const doc = buildReportPdf(report, { startPage, stranded: (key) => { firstStranded ??= key; } });
-    const bytes = await docBytes(doc);
+    const bytes = await docBytes(doc, everyCharacter);
     const outOfTime = layout >= MOST_REPORT_LAYOUTS || Date.now() - started >= MOST_REPORT_LAYOUT_MS;
-    if (firstStranded === null || outOfTime) return { bytes, doc };
+    if (firstStranded === null || outOfTime) return bytes;
     startPage.add(firstStranded);
   }
 }
@@ -88,15 +102,15 @@ function saveReportPdf(report: ReportDoc, fileName: string, subFolder: string): 
 }
 
 async function savePdf(
-  make: () => Promise<{ bytes: Uint8Array; doc: unknown }>,
+  make: () => Promise<Uint8Array>,
   fileName: string,
   subFolder?: string,
 ): Promise<SaveResult> {
-  const { bytes, doc } = await make();
+  const bytes = await make();
   if (!isTauri()) {
     // A browser preview of the app: use the browser's download.
     try {
-      await (pdfMake.createPdf(withBreakableText(doc) as TDocumentDefinitions) as any).download(fileName);
+      downloadInBrowser(bytes, fileName);
     } catch (error) {
       return { fileName, path: null, fellBack: true, problem: errorMessage(error), failed: true };
     }
@@ -140,6 +154,15 @@ async function savePdf(
   }
 }
 
+function downloadInBrowser(bytes: Uint8Array, fileName: string): void {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/pdf' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 /** Invoice PDF bytes (exposed for tests). */
 export function invoicePdfBytes(snap: FinalizedSnapshot): Promise<Uint8Array> {
   return docBytes(buildInvoiceDoc(snap));
@@ -162,7 +185,7 @@ export function summaryPdfBytes(input: SummaryInput): Promise<Uint8Array> {
 
 /** Expense-history summary PDF bytes (exposed for tests). */
 export async function expenseSummaryPdfBytes(input: ExpenseSummaryInput): Promise<Uint8Array> {
-  return (await reportBytes(expenseSummaryReport(input))).bytes;
+  return reportBytes(expenseSummaryReport(input));
 }
 
 export function saveInvoicePdf(snap: FinalizedSnapshot): Promise<SaveResult> {
@@ -196,9 +219,13 @@ export function saveExpenseSummaryPdf(
   return saveReportPdf(expenseSummaryReport(input), fileName, 'expense-summaries');
 }
 
-/** PDF bytes for any report built on the shared report model (exposed for tests). */
-export async function reportPdfBytes(report: ReportDoc): Promise<Uint8Array> {
-  return (await reportBytes(report)).bytes;
+/**
+ * PDF bytes for any report built on the shared report model. With
+ * `everyCharacter`, fails rather than give a PDF with boxes in place of text
+ * whose font could not be loaded.
+ */
+export function reportPdfBytes(report: ReportDoc, everyCharacter = false): Promise<Uint8Array> {
+  return reportBytes(report, everyCharacter);
 }
 
 /** Save the year-end report an accountant receives, filed under `year-end-reports/`. */

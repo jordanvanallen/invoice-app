@@ -33,7 +33,8 @@
       "allow": [
         { "path": "$HOME/**/*.db" },
         { "path": "$DOWNLOAD/**/*.db" },
-        { "path": "$APPCONFIG/*" }
+        { "path": "$APPCONFIG/*" },
+        { "path": "$RESOURCE/pdf-fonts/*" }
       ]
     },
     {

@@ -1,6 +1,7 @@
 import type { ReportBlock, ReportDoc, ReportRow, ReportTable } from '../report/reportDoc';
 import { assertReportDoc } from '../report/reportDoc';
 import { wholeCharacters } from './breakableText';
+import { mainFontCovers } from './fontCoverage';
 
 const TEAL = '#0E7C7B';
 const MUTED = '#5A6663';
@@ -24,7 +25,7 @@ function bodyRow(reportRow: ReportRow, table: ReportTable, roomy: boolean): unkn
       text,
       ...(right ? { alignment: 'right' } : {}),
       // An amount is never wrapped; anything long in its place may be, rather than run off the sheet.
-      ...((right && text.length <= ONE_LINE_CHARS) || (roomy && staysOnOneLine(text, column, entry.colSpan)) ? { noWrap: true } : {}),
+      ...((right && roomFor(text) <= ONE_LINE_CHARS) || (roomy && staysOnOneLine(text, column, entry.colSpan)) ? { noWrap: true } : {}),
       ...(bold ? { bold: true } : {}),
       ...(reportRow.kind === 'group' ? { fillColor: GROUP_FILL } : {}),
       ...(reportRow.kind === 'total' && table.boxed ? { color: TEAL, fontSize: 12 } : {}),
@@ -52,6 +53,16 @@ export function printableText(text: string): string {
 }
 
 /**
+ * How much room text takes, in characters of the main font. The limits below
+ * are counts of characters, worked out for that font's letters. Chinese,
+ * Japanese and Korean characters and emoji (see ./fontCoverage) are up to
+ * twice as wide, so text holding any counts double.
+ */
+function roomFor(text: string): number {
+  return mainFontCovers(text) ? text.length : text.length * 2;
+}
+
+/**
  * A column that is as wide as its contents (a date, a report number, an
  * amount) keeps each of them on one line. Left to wrap, pdfmake narrows such a
  * column to its longest word as soon as another column has a lot of text, and
@@ -68,18 +79,18 @@ const ONE_LINE_CHARS = 24;
 const ROOMY_FIT_CHARS = 40;
 
 function staysOnOneLine(text: string, column: ReportTable['columns'][number] | undefined, colSpan = 1): boolean {
-  return column?.width === 'fit' && colSpan === 1 && text.length <= ONE_LINE_CHARS;
+  return column?.width === 'fit' && colSpan === 1 && roomFor(text) <= ONE_LINE_CHARS;
 }
 
-/** The longest text in each column, counting headings and leaving out cells that span columns. */
+/** The longest text in each column (see `roomFor`), counting headings and leaving out cells that span columns. */
 function longestByColumn(table: ReportTable): number[] {
-  const longest = table.columns.map((column) => (table.showHeader ? printableText(column.header).length : 0));
+  const longest = table.columns.map((column) => (table.showHeader ? roomFor(printableText(column.header)) : 0));
   for (const reportRow of table.rows) {
     let columnIndex = 0;
     for (const entry of reportRow.cells) {
       const span = entry.colSpan ?? 1;
       if (span === 1 && columnIndex < longest.length) {
-        longest[columnIndex] = Math.max(longest[columnIndex], printableText(entry.text).length);
+        longest[columnIndex] = Math.max(longest[columnIndex], roomFor(printableText(entry.text)));
       }
       columnIndex += span;
     }
@@ -176,7 +187,9 @@ function splitLongRow(reportRow: ReportRow, table: ReportTable, roomy: boolean):
   const pieces = reportRow.cells.map((entry) => {
     const column = (entry.colSpan ?? 1) === 1 ? table.columns[columnIndex] : undefined;
     columnIndex += entry.colSpan ?? 1;
-    return textInPieces(printableText(entry.text), longestCell(column, roomy));
+    const text = printableText(entry.text);
+    // (Half as many of the wider characters: see `roomFor`.)
+    return textInPieces(text, Math.floor(longestCell(column, roomy) / (roomFor(text) > text.length ? 2 : 1)));
   });
   const count = Math.max(1, ...pieces.map((cellPieces) => cellPieces.length));
   if (count === 1) return [reportRow];
@@ -213,17 +226,34 @@ function linesExceptWithin(continued: ReadonlySet<number>): Record<string, unkno
  * pdfmake keeps the rows that open a table together, and no others. A group
  * heading further down ("Fuel", with its total) can therefore be the last row
  * on a page, with its expenses overleaf. It cannot be told to stay with the
- * row after it; it can be told to start a page. So a report is laid out more
- * than once (see `reportBytes` in ./generate): each layout names, through
- * `stranded`, the group headings it left at the foot of a page, and the next
- * is built with the first of them in `startPage`.
+ * row after it; it can be told to start a page.
+ *
+ * Nearly always that is done while pdfmake lays the report out (see
+ * `pageBreakBefore` in `buildReportPdf`). The exception is a heading so long
+ * that it is printed in more than one row: it cannot be moved there, so the
+ * report is laid out more than once (see `reportBytes` in ./generate). Each
+ * layout names, through `stranded`, the headings of that kind it left at the
+ * foot of a page, and the next is built with the first of them in `startPage`.
  */
 export interface GroupHeadingBreaks {
   /** Keys of the group headings that start a page. */
   startPage?: ReadonlySet<string>;
-  /** Called during layout with the key of each group heading left at the foot of a page. */
+  /** Called during layout with the key of each group heading left at the foot of a page that could not be moved. */
   stranded?: (key: string) => void;
+  /** How long, in milliseconds, headings go on being moved during one layout. For tests. */
+  moveForMs?: number;
 }
+
+/**
+ * How long group headings go on being moved to the next page during one
+ * layout. Each move lays the report out again, and nothing else can happen in
+ * the app meanwhile. A year of expenses needs a handful of moves and well
+ * under a second; this stops only a report of many thousands of lines, with a
+ * heading at nearly every page turn, from holding the app for minutes. Past
+ * it the PDF is given as it stands: complete, with the headings further on
+ * possibly last on a page.
+ */
+const MOVE_HEADINGS_FOR_MS = 45_000;
 
 function tableNode(
   table: ReportTable,
@@ -246,8 +276,8 @@ function tableNode(
   let openingRows = 0; // the rows kept with the column headings: any group headings and the first row under them
   let openingText = 0; // the characters in those rows
   let openingHeadingSplit = false; // one of those group headings runs to more than one row
-  /** Group headings further down the table: the body row each ends on, the row it heads, and its key. */
-  const groupHeadings: Array<{ endsAt: number; heads: number; key: string }> = [];
+  /** Group headings further down the table: the body rows each starts and ends on, the row it heads, and its key. */
+  const groupHeadings: Array<{ startsAt: number; endsAt: number; heads: number; key: string }> = [];
   /** Where each of the table's rows starts in the body. */
   const startsAt: number[] = [];
   table.rows.forEach((reportRow, rowIndex) => {
@@ -264,14 +294,14 @@ function tableNode(
           // the placeholders under a spanning cell.
           for (const cell of cells) if (typeof cell.text === 'string') cell.pageBreak = 'before';
         } else {
-          groupHeadings.push({ endsAt: body.length + parts.length - 1, heads, key });
+          groupHeadings.push({ startsAt: body.length, endsAt: body.length + parts.length - 1, heads, key });
         }
       }
       body.push(cells);
       if (rowIndex < groupsFirst || (rowIndex === groupsFirst && index === 0)) {
         openingRows += 1;
         // (As printed: pasted runs of white space are closed up.)
-        openingText += part.cells.reduce((length, entry) => length + printableText(entry.text).length, 0);
+        openingText += part.cells.reduce((length, entry) => length + roomFor(printableText(entry.text)), 0);
         if (rowIndex < groupsFirst && parts.length > 1) openingHeadingSplit = true;
       }
     });
@@ -286,12 +316,17 @@ function tableNode(
   for (const heading of groupHeadings) {
     const under = named(body[startsAt[heading.heads]], `${where}/${startsAt[heading.heads]}`);
     const cell = under && named(body[heading.endsAt], `${where}/${heading.endsAt}`) ? firstPrinting(body[heading.endsAt]) : undefined;
-    if (cell) cell.style = [GROUP_HEADING + heading.key, ROW_UNDER + under];
+    if (!cell) continue;
+    cell.style = [GROUP_HEADING + heading.key, ROW_UNDER + under];
+    // A heading printed in one row can be moved to the next page during layout: where to find it.
+    if (heading.startsAt === heading.endsAt) cell.style = [...(cell.style as string[]), ROW_AT + where + ROW_AT_SEPARATOR + heading.startsAt];
   }
   // ...and the section heading over this table, to the first of its rows.
   const opening = named(body[header.length], `${where}/${header.length}`);
   if (opening) openings.set(where, opening);
   const node = {
+    // (A mark for `pageBreakBefore`: which table this is.)
+    style: TABLE_AT + where,
     table: {
       // The column headings are never left at the foot of a page with no row under them, nor is a
       // group heading that opens the table.
@@ -332,6 +367,14 @@ function tableNode(
 const GROUP_HEADING = 'group ';
 /** On any heading: the `id` of the first row under it. */
 const ROW_UNDER = 'row-under ';
+/** On a table: its place in the report. */
+const TABLE_AT = 'table ';
+/** With `GROUP_HEADING`, on a row printed as a single row: its table's place, and its position in that table's body. */
+const ROW_AT = 'row-at ';
+const ROW_AT_SEPARATOR = '/';
+
+/** The cells of one row of a table as pdfmake lays it out. */
+type LaidOutRow = Array<{ text?: unknown; pageBreak?: string; _span?: unknown } | null | undefined>;
 
 /** The first cell of a row that prints something: pdfmake tells `pageBreakBefore` about no others. */
 function firstPrinting(row: Array<Record<string, unknown>> | undefined): Record<string, unknown> | undefined {
@@ -432,6 +475,10 @@ export function buildReportPdf(report: ReportDoc, breaks: GroupHeadingBreaks = {
     { text: printableText(report.rangeLabel), color: MUTED, fontSize: 9, margin: [0, 2, 0, 12] },
     ...blockNodes(page.blocks, index, breaks),
   ]);
+  /** Each table's rows as pdfmake lays them out, by the table's place in the report. */
+  const laidOut = new Map<string, LaidOutRow[]>();
+  /** When the first group heading was found at the foot of a page, during this layout. */
+  let movingSince: number | undefined;
   return {
     pageSize: 'LETTER',
     pageMargins: [40, 40, 40, 50],
@@ -442,19 +489,25 @@ export function buildReportPdf(report: ReportDoc, breaks: GroupHeadingBreaks = {
     // How one is recognised: the heading and the first row under it are on different pages. Both
     // are named (see `named`), so pdfmake reports each on the page it really ends up on.
     //
-    // A section heading is then moved by pdfmake (returning true starts it on the next page). A
-    // group heading inside a table ("Fuel", with its total) is only reported: moved here, pdfmake
-    // leaves an empty shaded band where the row was. The report is built again with that heading
-    // starting a page (`GroupHeadingBreaks`).
+    // It is then moved to the next page, and pdfmake lays the report out again from there.
+    // - A section heading: returning true is enough.
+    // - A group heading inside a table ("Fuel", with its total): every cell of its row has to be
+    //   told to start a page. Told only the one cell (which is all returning true does), pdfmake
+    //   leaves an empty shaded band where the row was. The row is found in the table as pdfmake
+    //   holds it, which it shows this function when it comes to the table itself.
+    // - A group heading printed in more than one row is only reported, and the report is built
+    //   again with it starting a page (`GroupHeadingBreaks`).
     //
     // "The page it ends up on" is the first page pdfmake lists for it. For a cell of several lines
     // that was carried over, only the first line's page is corrected; the others still give the
     // page first tried, so such a row is listed on both.
     pageBreakBefore: (
-      node: { style?: unknown; pageNumbers?: number[] },
+      node: { style?: unknown; pageNumbers?: number[]; table?: { body?: LaidOutRow[] } },
       nodes: { getFollowingNodesOnPage(): Array<{ id?: unknown; pageNumbers?: number[] }> },
     ) => {
       const marks = marksOf(node.style);
+      const table = marks.find((name) => name.startsWith(TABLE_AT))?.slice(TABLE_AT.length);
+      if (table !== undefined && node.table?.body) laidOut.set(table, node.table.body);
       const rowUnder = marks.find((name) => name.startsWith(ROW_UNDER))?.slice(ROW_UNDER.length);
       if (rowUnder === undefined) return false;
       const page = node.pageNumbers?.[0];
@@ -462,7 +515,18 @@ export function buildReportPdf(report: ReportDoc, breaks: GroupHeadingBreaks = {
         .some((following) => following.id === rowUnder && following.pageNumbers?.[0] === page);
       if (marks.includes('sectionHead')) return stranded;
       const group = marks.find((name) => name.startsWith(GROUP_HEADING))?.slice(GROUP_HEADING.length);
-      if (stranded && group !== undefined) breaks.stranded?.(group);
+      if (!stranded || group === undefined) return false;
+      movingSince ??= Date.now();
+      const at = marks.find((name) => name.startsWith(ROW_AT))?.slice(ROW_AT.length);
+      const separator = at?.lastIndexOf(ROW_AT_SEPARATOR) ?? -1;
+      const row = at === undefined ? undefined : laidOut.get(at.slice(0, separator))?.[Number(at.slice(separator + 1))];
+      if (row && Date.now() - movingSince < (breaks.moveForMs ?? MOVE_HEADINGS_FOR_MS)) {
+        // (Not the placeholders under a cell that spans columns.)
+        for (const cell of row) if (cell && 'text' in cell && !cell._span) cell.pageBreak = 'before';
+        return true;
+      }
+      // A heading in several rows; or out of time, where a single-row one is left where it is.
+      if (!row) breaks.stranded?.(group);
       return false;
     },
     footer: (currentPage: number, pageCount: number) => ({

@@ -60,27 +60,36 @@ export function breakablePieces(text: string): string[] {
 const TEXT_KEYS = new Set(['text', 'content', 'stack', 'columns', 'body', 'ul', 'ol']);
 
 /**
- * A copy of a pdfmake document definition in which all printed text can wrap.
+ * A copy of a pdfmake document definition with every piece of printed text
+ * handed to `pieces` and replaced by what it returns: the pieces pdfmake is to
+ * set one after another (strings, or text nodes with a style of their own).
+ * Text returned as itself, in one piece, is left as the string it was.
  * Everything else (widths, styles, layout callbacks) is carried over as it is.
  */
-export function withBreakableText<Doc>(doc: Doc): Doc {
+export function withPrintedText<Doc>(doc: Doc, pieces: (text: string) => unknown[]): Doc {
+  const inPieces = (text: string): string | unknown[] => {
+    const parts = pieces(text);
+    return parts.length === 1 && parts[0] === text ? text : parts;
+  };
   const copy = (node: unknown, printed: boolean): unknown => {
     if (typeof node === 'string') {
       if (!printed) return node;
-      const pieces = breakablePieces(node);
-      return pieces.length === 1 ? node : { text: pieces };
+      const parts = inPieces(node);
+      return typeof parts === 'string' ? parts : { text: parts };
     }
     if (Array.isArray(node)) return node.map((entry) => copy(entry, printed));
     if (node === null || typeof node !== 'object') return node;
     return Object.fromEntries(
       Object.entries(node as Record<string, unknown>).map(([key, value]) => {
-        if (key === 'text' && typeof value === 'string') {
-          const pieces = breakablePieces(value);
-          return [key, pieces.length === 1 ? value : pieces];
-        }
+        if (key === 'text' && typeof value === 'string') return [key, inPieces(value)];
         return [key, copy(value, TEXT_KEYS.has(key))];
       }),
     );
   };
   return copy(doc, false) as Doc;
+}
+
+/** A copy of a pdfmake document definition in which all printed text can wrap. */
+export function withBreakableText<Doc>(doc: Doc): Doc {
+  return withPrintedText(doc, breakablePieces);
 }
