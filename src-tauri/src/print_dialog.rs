@@ -13,7 +13,7 @@
 
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
-use objc2_app_kit::{NSPrintInfo, NSWindow};
+use objc2_app_kit::{NSPrintInfo, NSPrintPanelOptions, NSWindow};
 use objc2_foundation::{NSCopying, NSString, NSURL};
 use objc2_pdf_kit::{PDFDocument, PDFPrintScalingMode};
 use std::ffi::c_void;
@@ -24,7 +24,6 @@ use std::path::Path;
 /// dialog is up: printing, or cancelling, is then between the person and macOS.
 ///
 /// # Safety
-///
 /// `ns_window` must be null or point to a live `NSWindow`.
 pub unsafe fn show(ns_window: *mut c_void, path: &Path, job_title: &str) -> Result<(), String> {
     let on_main_thread =
@@ -40,27 +39,26 @@ pub unsafe fn show(ns_window: *mut c_void, path: &Path, job_title: &str) -> Resu
     let document = PDFDocument::initWithURL(PDFDocument::alloc(), &url)
         .ok_or("The report's PDF could not be read for printing")?;
 
-    // The PDF has its own margins: none are added, and a page is only made smaller, never
-    // larger, where the paper is smaller than the page. (A copy, so that the settings other
-    // printing in the app starts from are left alone.)
+    // Preview prints at actual size by default. PDFKit uses the standard margins to
+    // centre the page on the selected paper, so keep them on this copy of the settings.
     let settings: Retained<NSPrintInfo> = NSPrintInfo::sharedPrintInfo().copy();
-    settings.setTopMargin(0.0);
-    settings.setBottomMargin(0.0);
-    settings.setLeftMargin(0.0);
-    settings.setRightMargin(0.0);
-    // Where a page is made smaller it sits in the middle of the paper, not in a corner.
-    settings.setHorizontallyCentered(true);
-    settings.setVerticallyCentered(true);
 
     let operation = document
         .printOperationForPrintInfo_scalingMode_autoRotate(
             Some(&settings),
-            PDFPrintScalingMode::PageScaleDownToFit,
+            PDFPrintScalingMode::PageScaleNone,
             true,
             on_main_thread,
         )
         .ok_or("macOS could not prepare the report for printing")?;
     operation.setJobTitle(Some(&NSString::from_str(job_title)));
+    // PDFKit's panel hides the paper and orientation controls by default.
+    let panel = operation.printPanel();
+    panel.setOptions(
+        panel.options()
+            | NSPrintPanelOptions::ShowsPaperSize
+            | NSPrintPanelOptions::ShowsOrientation,
+    );
     // A sheet on the app's window. The operation keeps the document, and AppKit keeps the
     // operation, for as long as the sheet is up.
     operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(
