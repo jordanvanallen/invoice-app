@@ -18,6 +18,8 @@ export interface StartupRestore {
   outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned' | 'recovered' | 'missing' | 'expired';
   /** Why the restore was abandoned. */
   reason: string | null;
+  /** The file, in the app's data folder, that a restore left unfinished long ago was set aside as. */
+  keptAs?: string | null;
 }
 
 export interface StartupRestoreSteps<Database extends { close(): Promise<void> }> {
@@ -25,6 +27,12 @@ export interface StartupRestoreSteps<Database extends { close(): Promise<void> }
   begin(): Promise<StartupRestore>;
   /** Open the live database, upgrade it and check it. Throws, leaving it closed, if it cannot be used. */
   open(): Promise<Database>;
+  /**
+   * The same for a backup that has just been swapped in, first making sure it
+   * is one of the app's databases at all: an empty or cut-short file would
+   * otherwise open as new, empty books and be confirmed as the restore.
+   */
+  openRestored(): Promise<Database>;
   /** Make the restore permanent. */
   confirm(): Promise<void>;
   /** Put the previous data back. Resolves to whether there was any. */
@@ -73,14 +81,15 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
     steps.notify(
       'A restore that was started some time ago and never finished was found. It has not been applied, '
       + 'because it would have replaced the data you have now with that older backup. Your data is as it was. '
-      + 'To restore a backup, use Settings → Backups.',
+      + 'To restore a backup, use Settings → Backups.'
+      + (restore.keptAs ? ` (The unfinished one is kept in the app's data folder as ${restore.keptAs}.)` : ''),
     );
   }
   if (restore.outcome !== 'applied') return steps.open();
 
   let db: Database;
   try {
-    db = await steps.open();
+    db = await steps.openRestored();
   } catch (error) {
     let hadPrevious: boolean;
     try {
@@ -110,9 +119,6 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
   }
   // Said every time, so that data is never replaced without a word: a restore is
   // asked for on purpose, but the restart that applies it can come later than expected.
-  steps.restored(
-    'Your backup has been restored. The app now shows the data from that backup. '
-    + 'To go back, restore the copy that was saved just before (a file named invoice-before-restore-… in your backup folder).',
-  );
+  steps.restored('Your backup has been restored. The app now shows the data from that backup.');
   return db;
 }

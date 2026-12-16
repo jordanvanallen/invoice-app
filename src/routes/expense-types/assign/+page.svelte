@@ -4,7 +4,7 @@
   import { expenseSummaryForRange } from '$lib/db/expense-repo';
   import { assignExpenseItemType, assignExpenseItemTypes, listExpenseTypes } from '$lib/db/expense-type-repo';
   import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS } from '$lib/expense/category';
-  import { suggestExpenseType } from '$lib/expense/suggestType';
+  import { expenseTypeSuggester } from '$lib/expense/suggestType';
   import type { ExpenseSummaryItemRow, ExpenseType } from '$lib/expense/types';
   import { formatDollars } from '$lib/money';
   import { errorMessage } from '$lib/ui/errorMessage';
@@ -58,15 +58,17 @@
     return types.filter((type) => type.category === category && (type.active || type.id === item.typeId));
   }
 
+  /** Reads descriptions against the types in use. Built again only when the type list changes. */
+  const suggest = $derived(expenseTypeSuggester(types.filter((type) => type.active)));
+
   /**
    * For each expense with no type yet, the type its description names ("Fuel", "4 winter tires"),
-   * among the types it may take and that are in use. Nothing where the description names none,
-   * or could mean two.
+   * among the types it may take (see `choices`). Nothing where the description names none, or
+   * could mean two.
    */
   const suggestions = $derived(new Map(items.flatMap((item) => {
     if (item.typeId !== null) return [];
-    const allowed = EXPENSE_CATEGORIES.flatMap((category) => choices(item, category)).filter((type) => type.active);
-    const type = suggestExpenseType(item.description, allowed);
+    const type = suggest(item.description, (candidate) => !item.sectionLocked || candidate.category === item.category);
     return type ? [[item.itemId, type] as const] : [];
   })));
 
@@ -78,16 +80,23 @@
     doneNote = '';
     // They stay listed, each with its new type, so that any of them can be looked over and changed.
     touched = [...new Set([...touched, ...chosen.map((choice) => choice.itemId)])];
+    let saved = false;
     try {
       const count = await assignExpenseItemTypes(await getDb(), chosen);
-      doneNote = `${count} ${count === 1 ? 'expense was' : 'expenses were'} given a type. They are still listed below: change any that is not right.`;
+      saved = true;
+      doneNote = count === 0
+        ? 'Nothing was changed: those expenses already have a type, or their suggested types are no longer in use.'
+        : `${count} ${count === 1 ? 'expense was' : 'expenses were'} given a type. Look over the types below and change any that is not right.`;
     } catch (error) {
       actionError = `Couldn't save the suggested types: ${errorMessage(error)}`;
     }
     try {
       await load();
     } catch (error) {
-      actionError = `Couldn't refresh the list: ${errorMessage(error)}`;
+      // The list on screen is from before the change: take it away rather than leave menus that no
+      // longer show what is saved. What was saved is said above; Retry reads the list again.
+      loadError = errorMessage(error);
+      loadState = 'error';
     } finally {
       savingSuggested = false;
     }
@@ -129,6 +138,8 @@
 </div>
 
 {#if actionError}<p class="history-error" role="alert">{actionError}</p>{/if}
+<!-- Always on the page, so that what is put into it is read out. -->
+<p class="done" role="status">{doneNote}</p>
 
 {#if loadState === 'loading'}
   <p class="history-status" role="status">Loading expenses…</p>
@@ -154,9 +165,6 @@
       <button type="button" aria-pressed={showAll} onclick={() => (showAll = true)}>All expenses</button>
     </div>
   </div>
-
-  <!-- Always on the page, so that what is put into it is read out. -->
-  <p class="done" role="status">{doneNote}</p>
 
   {#if suggestions.size > 0}
     <div class="suggested-bar">

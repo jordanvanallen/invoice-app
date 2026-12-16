@@ -23,6 +23,13 @@
   const ready = init();
 
   const isSetup = $derived($page.url.pathname === '/setup');
+
+  /** Close a restore message. Focus must not be left on a button that is no longer there. */
+  function dismiss(event: MouseEvent, message: { set(value: string): void }) {
+    const hadFocus = document.activeElement === event.currentTarget;
+    message.set('');
+    if (hadFocus) document.querySelector<HTMLElement>('nav a, main a, main button, main input')?.focus();
+  }
 </script>
 
 {#if $restoreWaiting}
@@ -33,8 +40,9 @@
       <h1>Close the app and open it again to finish the restore</h1>
       <p style="color:var(--red-600)">⚠ The app could not restart itself: {$restoreWaiting}</p>
       <p style="color:var(--text-secondary)">
-        Your backup is ready and should replace the data in the app the next time it starts.
-        If the app then still shows your old data, restore the backup again from Settings → Backups.
+        Your backup is ready and replaces the data in the app the next time it starts, if that is
+        within the hour. After that, or if the app then still shows your old data, restore the backup
+        again from Settings → Backups.
       </p>
     </div>
   </div>
@@ -59,23 +67,29 @@
 {/await}
 {/if}
 
-{#if $restoreNotice}
-  <div class="restore-notice" role="alertdialog" aria-modal="false" aria-label="Restore result">
-    <p>⚠ {$restoreNotice}</p>
-    <button type="button" onclick={() => restoreNotice.set('')}>OK</button>
-  </div>
-{:else if $restoreDone}
-  <div class="restore-notice done" role="alertdialog" aria-modal="false" aria-label="Restore result">
-    <p>{$restoreDone}</p>
-    <button type="button" onclick={() => restoreDone.set('')}>OK</button>
-  </div>
-{/if}
+<!-- Both regions are always on the page, so that what appears in them is read out. -->
+<div role="alert">
+  {#if $restoreNotice}
+    <div class="restore-notice">
+      <p>⚠ {$restoreNotice}</p>
+      <button type="button" onclick={(event) => dismiss(event, restoreNotice)}>OK</button>
+    </div>
+  {/if}
+</div>
+<div role="status">
+  {#if !$restoreNotice && $restoreDone}
+    <div class="restore-notice done">
+      <p>{$restoreDone}</p>
+      <button type="button" onclick={(event) => dismiss(event, restoreDone)}>OK</button>
+    </div>
+  {/if}
+</div>
 
 <GlobalToast />
 <UpdatePrompt />
 
 <style>
-  .restore-notice { position: fixed; z-index: 60; top: var(--sp-4); left: 50%; transform: translateX(-50%);
+  .restore-notice { position: fixed; z-index: 60; top: var(--sp-4); left: 0; right: 0; width: fit-content; margin-inline: auto;
     display: flex; align-items: center; gap: var(--sp-4); max-width: min(640px, calc(100vw - 2 * var(--sp-4)));
     padding: var(--sp-3) var(--sp-4); background: var(--bg-surface); color: var(--text-primary);
     border: 2px solid var(--red-600); border-radius: var(--r-md); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }

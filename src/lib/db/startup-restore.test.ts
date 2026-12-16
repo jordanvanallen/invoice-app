@@ -4,6 +4,7 @@ import { openAfterStartupRestore, type StartupRestore } from './startup-restore'
 /** A stand-in for the native side and the database, recording what was asked of it. */
 function startup(options: {
   outcome?: StartupRestore['outcome'];
+  keptAs?: string;
   beginFails?: boolean;
   /** Whether each successive open works. */
   opens?: boolean[];
@@ -20,10 +21,16 @@ function startup(options: {
     begin: async (): Promise<StartupRestore> => {
       calls.push('begin');
       if (options.beginFails) throw new Error('folder unreadable');
-      return { outcome: options.outcome ?? 'none', reason: options.outcome === 'abandoned' ? 'disk full' : null };
+      return { outcome: options.outcome ?? 'none', reason: options.outcome === 'abandoned' ? 'disk full' : null, keptAs: options.keptAs ?? null };
     },
     open: async () => {
       calls.push('open');
+      if (opens.shift() === false) throw new Error('not a database');
+      openDatabases += 1;
+      return { close: async () => { calls.push('close'); openDatabases -= 1; } };
+    },
+    openRestored: async () => {
+      calls.push('openRestored');
       if (opens.shift() === false) throw new Error('not a database');
       openDatabases += 1;
       return { close: async () => { calls.push('close'); openDatabases -= 1; } };
@@ -60,7 +67,7 @@ describe('opening the database at startup', () => {
   test('a restore that opens is confirmed before the app is used', async () => {
     const app = startup({ outcome: 'applied' });
     await openAfterStartupRestore(app.steps);
-    expect(app.calls).toEqual(['begin', 'open', 'confirm']);
+    expect(app.calls).toEqual(['begin', 'openRestored', 'confirm']);
     expect(app.notices).toEqual([]);
     expect(app.openDatabases()).toBe(1);
   });
@@ -68,8 +75,8 @@ describe('opening the database at startup', () => {
   test('data is never replaced without a word: a restore that went through says so', async () => {
     const app = startup({ outcome: 'applied' });
     await openAfterStartupRestore(app.steps);
-    expect(app.done).toEqual([expect.stringMatching(/^Your backup has been restored\. The app now shows the data from that backup\./)]);
-    expect(app.done[0]).toContain('invoice-before-restore-');
+    // Nothing about a safety copy: one is not always made, and an older version named it differently.
+    expect(app.done).toEqual(['Your backup has been restored. The app now shows the data from that backup.']);
 
     // Not said when it did not go through, or when nothing was restored.
     for (const other of [startup({ outcome: 'applied', confirmFails: true }), startup({ outcome: 'applied', opens: [false, true] }), startup({})]) {
@@ -79,10 +86,10 @@ describe('opening the database at startup', () => {
   });
 
   test('a restore left unfinished long ago is not applied, and the person is told', async () => {
-    const app = startup({ outcome: 'expired' });
+    const app = startup({ outcome: 'expired', keptAs: 'restore-not-applied-2.db' });
     await openAfterStartupRestore(app.steps);
     expect(app.calls).toEqual(['begin', 'open']);
-    expect(app.notices).toEqual([expect.stringMatching(/never finished was found\. It has not been applied.*Your data is as it was\./)]);
+    expect(app.notices).toEqual([expect.stringMatching(/never finished was found\. It has not been applied.*Your data is as it was\..*kept in the app's data folder as restore-not-applied-2\.db\./)]);
     expect(app.done).toEqual([]);
   });
 
@@ -90,14 +97,14 @@ describe('opening the database at startup', () => {
     const app = startup({ outcome: 'applied', confirmFails: true });
     await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/could not finish recording that \(file busy\)/);
     // Closed again: nothing can be entered into books a later launch might still replace.
-    expect(app.calls).toEqual(['begin', 'open', 'confirm', 'close']);
+    expect(app.calls).toEqual(['begin', 'openRestored', 'confirm', 'close']);
     expect(app.openDatabases()).toBe(0);
   });
 
   test('a restore that will not open is rejected, and the previous data opened instead', async () => {
     const app = startup({ outcome: 'applied', opens: [false, true] });
     await openAfterStartupRestore(app.steps);
-    expect(app.calls).toEqual(['begin', 'open', 'reject', 'open']);
+    expect(app.calls).toEqual(['begin', 'openRestored', 'reject', 'open']);
     expect(app.notices).toEqual(['The backup could not be used (not a database), so nothing was restored. Your data is as it was.']);
   });
 
@@ -110,7 +117,7 @@ describe('opening the database at startup', () => {
   test('when the previous data cannot be put back yet, nothing is opened', async () => {
     const app = startup({ outcome: 'applied', opens: [false, true], rejectFails: true });
     await expect(openAfterStartupRestore(app.steps)).rejects.toThrow(/could not be put back yet \(file busy\)\. Nothing has been deleted/);
-    expect(app.calls).toEqual(['begin', 'open', 'reject']);
+    expect(app.calls).toEqual(['begin', 'openRestored', 'reject']);
     expect(app.openDatabases()).toBe(0);
   });
 

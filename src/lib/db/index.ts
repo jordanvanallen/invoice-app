@@ -5,6 +5,7 @@ import { createTauriDb } from './tauri-adapter';
 import { runMigrations } from './migrate';
 import { INTEGRITY_CHECK_SQL } from './backup';
 import { openAfterStartupRestore, type StartupRestore } from './startup-restore';
+import { REQUIRED_TABLES } from './restore';
 
 const LIVE_DB = 'sqlite:invoice.db';
 
@@ -14,10 +15,28 @@ let dbPromise: Promise<Db> | null = null;
  * Set when a restore that was staged before this launch could not be used and
  * the previous data was put back. Shown once, in the app shell.
  */
-export const restoreNotice = writable('');
+export const restoreNotice = keptUntilDismissed('invoice.restoreNotice');
 
 /** Set when a restore staged before this launch has just replaced the data. Shown once, in the app shell. */
-export const restoreDone = writable('');
+export const restoreDone = keptUntilDismissed('invoice.restoreDone');
+
+/**
+ * A message that stays until the person dismisses it (sets it to ''), even if
+ * the page is reloaded or the app closed before they have seen it: what
+ * happened to their data at one start is not found out again at the next.
+ */
+function keptUntilDismissed(key: string) {
+  let kept = '';
+  try { kept = localStorage.getItem(key) ?? ''; } catch { /* no storage here: say it this once */ }
+  const store = writable(kept);
+  store.subscribe((message) => {
+    try {
+      if (message) localStorage.setItem(key, message);
+      else localStorage.removeItem(key);
+    } catch { /* as above */ }
+  });
+  return store;
+}
 
 /**
  * Set when a restore is staged but the app could not restart itself to apply
@@ -27,9 +46,18 @@ export const restoreDone = writable('');
 export const restoreWaiting = writable('');
 
 /** Open the live database, bring it up to the current schema, and check it. */
-async function openChecked(): Promise<Db & { close(): Promise<void> }> {
+async function openChecked(restoredBackup = false): Promise<Db & { close(): Promise<void> }> {
   const db = await createTauriDb(LIVE_DB);
   try {
+    if (restoredBackup) {
+      // Before the upgrade, which would turn an empty file into empty books.
+      const tables = new Set((await db.select<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      )).map((row) => row.name));
+      if (REQUIRED_TABLES.some((table) => !tables.has(table))) {
+        throw new Error('the file is not an Invoice Maker backup');
+      }
+    }
     await runMigrations(db);
     const rows = await db.select<{ integrity_check: string }>(INTEGRITY_CHECK_SQL);
     if (rows[0]?.integrity_check !== 'ok') {
@@ -51,7 +79,8 @@ function openAfterPendingRestore(): Promise<Db> {
   if (!isTauri()) return openChecked(); // nothing can be staged outside the desktop app
   return openAfterStartupRestore({
     begin: () => invoke<StartupRestore>('begin_restore_at_startup'),
-    open: openChecked,
+    open: () => openChecked(),
+    openRestored: () => openChecked(true),
     confirm: () => invoke<void>('confirm_restore'),
     reject: () => invoke<boolean>('reject_restore'),
     notify: (message) => restoreNotice.set(message),
