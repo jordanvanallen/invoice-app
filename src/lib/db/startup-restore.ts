@@ -15,7 +15,7 @@
 
 /** What the native side found and did at startup. */
 export interface StartupRestore {
-  outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned' | 'recovered' | 'missing';
+  outcome: 'none' | 'applied' | 'rolledBack' | 'abandoned' | 'recovered' | 'missing' | 'expired';
   /** Why the restore was abandoned. */
   reason: string | null;
 }
@@ -31,6 +31,8 @@ export interface StartupRestoreSteps<Database extends { close(): Promise<void> }
   reject(): Promise<boolean>;
   /** Tell the person, once the app is open, that a restore did not happen. */
   notify(message: string): void;
+  /** Tell the person, once the app is open, that their data is now what the backup held. */
+  restored(message: string): void;
 }
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -67,6 +69,13 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
       + 'Restore your most recent backup from Settings → Backups.',
     );
   }
+  if (restore.outcome === 'expired') {
+    steps.notify(
+      'A restore that was started some time ago and never finished was found. It has not been applied, '
+      + 'because it would have replaced the data you have now with that older backup. Your data is as it was. '
+      + 'To restore a backup, use Settings → Backups.',
+    );
+  }
   if (restore.outcome !== 'applied') return steps.open();
 
   let db: Database;
@@ -99,5 +108,11 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
       + 'Close the app and open it again.',
     );
   }
+  // Said every time, so that data is never replaced without a word: a restore is
+  // asked for on purpose, but the restart that applies it can come later than expected.
+  steps.restored(
+    'Your backup has been restored. The app now shows the data from that backup. '
+    + 'To go back, restore the copy that was saved just before (a file named invoice-before-restore-… in your backup folder).',
+  );
   return db;
 }

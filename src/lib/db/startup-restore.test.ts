@@ -13,6 +13,7 @@ function startup(options: {
 }) {
   const calls: string[] = [];
   const notices: string[] = [];
+  const done: string[] = [];
   const opens = [...(options.opens ?? [true])];
   let openDatabases = 0;
   const steps = {
@@ -37,8 +38,9 @@ function startup(options: {
       return options.hadPrevious ?? true;
     },
     notify: (message: string) => { notices.push(message); },
+    restored: (message: string) => { done.push(message); },
   };
-  return { steps, calls, notices, openDatabases: () => openDatabases };
+  return { steps, calls, notices, done, openDatabases: () => openDatabases };
 }
 
 describe('opening the database at startup', () => {
@@ -61,6 +63,27 @@ describe('opening the database at startup', () => {
     expect(app.calls).toEqual(['begin', 'open', 'confirm']);
     expect(app.notices).toEqual([]);
     expect(app.openDatabases()).toBe(1);
+  });
+
+  test('data is never replaced without a word: a restore that went through says so', async () => {
+    const app = startup({ outcome: 'applied' });
+    await openAfterStartupRestore(app.steps);
+    expect(app.done).toEqual([expect.stringMatching(/^Your backup has been restored\. The app now shows the data from that backup\./)]);
+    expect(app.done[0]).toContain('invoice-before-restore-');
+
+    // Not said when it did not go through, or when nothing was restored.
+    for (const other of [startup({ outcome: 'applied', confirmFails: true }), startup({ outcome: 'applied', opens: [false, true] }), startup({})]) {
+      await openAfterStartupRestore(other.steps).catch(() => {});
+      expect(other.done).toEqual([]);
+    }
+  });
+
+  test('a restore left unfinished long ago is not applied, and the person is told', async () => {
+    const app = startup({ outcome: 'expired' });
+    await openAfterStartupRestore(app.steps);
+    expect(app.calls).toEqual(['begin', 'open']);
+    expect(app.notices).toEqual([expect.stringMatching(/never finished was found\. It has not been applied.*Your data is as it was\./)]);
+    expect(app.done).toEqual([]);
   });
 
   test('a restore that cannot be confirmed is not opened for use', async () => {

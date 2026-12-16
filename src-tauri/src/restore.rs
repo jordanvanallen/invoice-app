@@ -57,6 +57,15 @@ const SIDES: [&str; 3] = ["-wal", "-shm", "-journal"];
 /// Where side files go when their main file has vanished: they may hold the
 /// newest records, and are of use again if the main file is ever found.
 const ORPHANED: &str = "invoice-orphaned.db";
+/// A staged backup that was not applied because it had waited too long (see `STAGED_FOR_AT_MOST`).
+const NOT_APPLIED: &str = "restore-not-applied.db";
+/// How long a staged backup stays good. The restore screen restarts the app
+/// the moment it has staged one, so the swap follows within seconds. A staged
+/// file older than this was left behind by a restore that never finished (the
+/// app did not restart, or an older version of it gave up part-way), possibly
+/// long ago: applying it now would quietly replace everything entered since
+/// with that old backup. It is set aside instead, and the person is told.
+const STAGED_FOR_AT_MOST: Duration = Duration::from_secs(60 * 60);
 
 /// The file operations the swap needs. Tests substitute one that stops part-way.
 trait Files: Sync {
@@ -70,6 +79,9 @@ trait Files: Sync {
     fn write(&self, path: &Path, contents: &str) -> io::Result<()>;
     /// The text at `path`, or `None` when nothing is there.
     fn read(&self, path: &Path) -> io::Result<Option<String>>;
+    /// How long ago the file at `path` was last written, or `None` when
+    /// nothing is there. A time in the future counts as just now.
+    fn age(&self, path: &Path) -> io::Result<Option<Duration>>;
 }
 
 /// The real disk. A removal or rename that fails is tried again for a few
@@ -131,6 +143,14 @@ impl Files for Disk {
     fn read(&self, path: &Path) -> io::Result<Option<String>> {
         match fs::read_to_string(path) {
             Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn age(&self, path: &Path) -> io::Result<Option<Duration>> {
+        match fs::metadata(path).and_then(|file| file.modified()) {
+            Ok(written) => Ok(Some(written.elapsed().unwrap_or(Duration::ZERO))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -197,6 +217,8 @@ enum Outcome {
     /// A restore was under way and neither the restored database nor the copy
     /// of the previous one is there any more. The app will start empty.
     Missing,
+    /// A backup staged long ago was found and set aside, not applied. The data is untouched.
+    Expired,
 }
 
 fn failed(action: &str, error: impl std::fmt::Display) -> String {
@@ -352,7 +374,28 @@ async fn begin(files: &impl Files, dir: &Path, copy_attempts: u32) -> Result<Out
     let pending = dir.join(PENDING);
     let live = dir.join(LIVE);
     let aside = dir.join(ASIDE);
-    let staged = files.exists(&pending).map_err(uncertain)?;
+    let mut staged = files.exists(&pending).map_err(uncertain)?;
+
+    // A backup that has been waiting since some earlier day never replaces
+    // books that are there (see `STAGED_FOR_AT_MOST`). With no database at all
+    // it is still used: old books are better than none.
+    let mut expired = false;
+    if staged && files.exists(&live).map_err(uncertain)? {
+        let waited = files.age(&pending).map_err(uncertain)?;
+        if waited.is_some_and(|waited| waited > STAGED_FOR_AT_MOST) {
+            // Kept, out of the way, in case it is the only copy of that backup.
+            files
+                .rename(&pending, &dir.join(NOT_APPLIED))
+                .map_err(|error| failed("Could not set an unfinished restore aside", error))?;
+            staged = false;
+            expired = true;
+        }
+    }
+    // What to say when nothing else happened at this startup.
+    let nothing = match expired {
+        true => Outcome::Expired,
+        false => Outcome::None,
+    };
 
     match state {
         Some(RestoreState {
@@ -402,7 +445,7 @@ async fn begin(files: &impl Files, dir: &Path, copy_attempts: u32) -> Result<Out
         if had_previous {
             // What an earlier, confirmed restore left is only clutter.
             let _ = files.remove(&aside);
-            return Ok(Outcome::None);
+            return Ok(nothing);
         }
         if !files.exists(&aside).map_err(uncertain)? {
             return Ok(Outcome::None); // a new install
@@ -551,7 +594,7 @@ pub struct RestoreLock(tauri::async_runtime::Mutex<()>);
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupRestore {
-    /// `none`, `applied`, `rolledBack`, `abandoned`, `recovered` or `missing`.
+    /// `none`, `applied`, `rolledBack`, `abandoned`, `recovered`, `missing` or `expired`.
     outcome: &'static str,
     /// Why the restore was abandoned.
     reason: Option<String>,
@@ -592,6 +635,10 @@ pub async fn begin_restore_at_startup<R: Runtime>(
         },
         Outcome::Missing => StartupRestore {
             outcome: "missing",
+            reason: None,
+        },
+        Outcome::Expired => StartupRestore {
+            outcome: "expired",
             reason: None,
         },
     })
@@ -694,6 +741,10 @@ mod tests {
         fn write(&self, path: &Path, contents: &str) -> io::Result<()> {
             self.step()?;
             QUICK.write(path, contents)
+        }
+        fn age(&self, path: &Path) -> io::Result<Option<Duration>> {
+            self.step()?;
+            QUICK.age(path)
         }
         fn read(&self, path: &Path) -> io::Result<Option<String>> {
             self.step()?;
@@ -1069,6 +1120,85 @@ mod tests {
         assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
     }
 
+    /// Make the file at `path` look as if it was written this long ago.
+    fn written(path: &Path, ago: Duration) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(std::time::SystemTime::now() - ago))
+            .expect("set the file's time");
+    }
+
+    #[sqlx::test]
+    async fn a_backup_staged_long_ago_never_replaces_the_books_that_are_there() {
+        for left in EVERY_WAY_LEFT {
+            let folder = Folder::new("stale");
+            let old = old_database(&folder, left).await;
+            let before = folder.names();
+            stage(&folder).await;
+            written(&folder.path(PENDING), STAGED_FOR_AT_MOST + Duration::from_secs(60));
+
+            assert_eq!(
+                begin(&QUICK, &folder.0, 1).await,
+                Ok(Outcome::Expired),
+                "{left:?}"
+            );
+
+            // The books are exactly as they were, side files and all; the old backup is kept, out of the way.
+            let mut expected = before.clone();
+            expected.push(NOT_APPLIED.to_string());
+            expected.sort();
+            assert_eq!(folder.names(), expected, "{left:?}");
+            assert_eq!(notes_in(&folder.path(NOT_APPLIED)).await, NEW, "{left:?}");
+            assert_eq!(notes_in(&folder.path(LIVE)).await, old, "{left:?}");
+
+            // And it stays out of the way: the next start finds nothing waiting.
+            assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::None), "{left:?}");
+            assert_eq!(notes_in(&folder.path(LIVE)).await, old, "{left:?}");
+        }
+    }
+
+    #[sqlx::test]
+    async fn a_backup_staged_within_the_hour_is_applied() {
+        let folder = Folder::new("fresh");
+        old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        written(&folder.path(PENDING), STAGED_FOR_AT_MOST - Duration::from_secs(60));
+
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+    }
+
+    #[sqlx::test]
+    async fn a_backup_staged_long_ago_is_still_used_when_there_are_no_books_at_all() {
+        let folder = Folder::new("stale-only");
+        stage(&folder).await;
+        written(&folder.path(PENDING), STAGED_FOR_AT_MOST * 48);
+
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+    }
+
+    #[sqlx::test]
+    async fn a_backup_staged_long_ago_does_not_disturb_a_restore_still_to_be_confirmed() {
+        let folder = Folder::new("stale-unconfirmed");
+        let old = old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+        // Not confirmed yet, and an old staged file turns up beside it.
+        database(&folder.path(PENDING), &["older still"]).await;
+        written(&folder.path(PENDING), STAGED_FOR_AT_MOST * 2);
+
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+        assert!(folder.names().contains(&ASIDE.to_string()));
+        assert_eq!(reject(&QUICK, &folder.0), Ok(true));
+        assert_eq!(notes_in(&folder.path(LIVE)).await, old);
+    }
+
     #[sqlx::test]
     async fn a_progress_file_that_cannot_be_understood_stops_the_startup() {
         let folder = Folder::new("garbled");
@@ -1096,6 +1226,9 @@ mod tests {
         }
         fn write(&self, _path: &Path, _contents: &str) -> io::Result<()> {
             Err(io::Error::other("no space left on device"))
+        }
+        fn age(&self, path: &Path) -> io::Result<Option<Duration>> {
+            QUICK.age(path)
         }
         fn read(&self, path: &Path) -> io::Result<Option<String>> {
             QUICK.read(path)

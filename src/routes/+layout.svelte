@@ -4,7 +4,7 @@
   import '@fontsource/inter/700.css';
   import '@fontsource/inter/800.css';
   import '../app.css';
-  import { getDb, restoreNotice, restoreWaiting } from '$lib/db';
+  import { getDb, restoreDone, restoreNotice, restoreWaiting } from '$lib/db';
   import AppShell from '$lib/components/AppShell.svelte';
   import GlobalToast from '$lib/components/GlobalToast.svelte';
   import UpdatePrompt from '$lib/components/UpdatePrompt.svelte';
@@ -64,6 +64,11 @@
     <p>⚠ {$restoreNotice}</p>
     <button type="button" onclick={() => restoreNotice.set('')}>OK</button>
   </div>
+{:else if $restoreDone}
+  <div class="restore-notice done" role="alertdialog" aria-modal="false" aria-label="Restore result">
+    <p>{$restoreDone}</p>
+    <button type="button" onclick={() => restoreDone.set('')}>OK</button>
+  </div>
 {/if}
 
 <GlobalToast />
@@ -74,6 +79,7 @@
     display: flex; align-items: center; gap: var(--sp-4); max-width: min(640px, calc(100vw - 2 * var(--sp-4)));
     padding: var(--sp-3) var(--sp-4); background: var(--bg-surface); color: var(--text-primary);
     border: 2px solid var(--red-600); border-radius: var(--r-md); box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+  .restore-notice.done { border-color: var(--accent-strong); }
   .restore-notice p { margin: 0; }
   .restore-notice button { min-height: var(--target); padding: 0 var(--sp-4); border: 1px solid var(--border-strong);
     border-radius: var(--r-sm); background: var(--bg-surface); color: var(--text-primary); font-weight: 600; cursor: pointer; }

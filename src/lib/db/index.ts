@@ -16,6 +16,9 @@ let dbPromise: Promise<Db> | null = null;
  */
 export const restoreNotice = writable('');
 
+/** Set when a restore staged before this launch has just replaced the data. Shown once, in the app shell. */
+export const restoreDone = writable('');
+
 /**
  * Set when a restore is staged but the app could not restart itself to apply
  * it, nor withdraw it. The app shell then shows only this, so that nothing is
@@ -52,6 +55,7 @@ function openAfterPendingRestore(): Promise<Db> {
     confirm: () => invoke<void>('confirm_restore'),
     reject: () => invoke<boolean>('reject_restore'),
     notify: (message) => restoreNotice.set(message),
+    restored: (message) => restoreDone.set(message),
   });
 }
 
