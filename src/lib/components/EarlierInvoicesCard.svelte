@@ -347,7 +347,9 @@
         {:else if saveError && JSON.stringify(rows) === saveErrorRows}
           <p class="error" role="alert">{saveError}</p>
         {/if}
-        {#if savedNote && !dirty}<p class="ok" role="status">{savedNote}</p>{/if}
+        <!-- Always on the page, and filled in when there is something to say: a screen reader
+             announces what is put into a status region, not a region that arrives already full. -->
+        <div role="status">{#if savedNote && !dirty}<p class="ok">{savedNote}</p>{/if}</div>
         {#if missing.length > 0}
           <p class="muted">Still to enter: {formatInvoiceNumberList(missing)}</p>
         {:else if listed && limit !== null && limit > 0}
