@@ -4,7 +4,7 @@
   import '@fontsource/inter/700.css';
   import '@fontsource/inter/800.css';
   import '../app.css';
-  import { getDb, restoreDone, restoreNotice, restoreWaiting } from '$lib/db';
+  import { dismissRestoreDone, getDb, restoreDone, restoreNotice, restoreWaiting } from '$lib/db';
   import AppShell from '$lib/components/AppShell.svelte';
   import GlobalToast from '$lib/components/GlobalToast.svelte';
   import UpdatePrompt from '$lib/components/UpdatePrompt.svelte';
@@ -29,9 +29,9 @@
   const isSetup = $derived($page.url.pathname === '/setup');
 
   /** Close a restore message. Focus must not be left on a button that is no longer there. */
-  async function dismiss(event: MouseEvent, message: { set(value: string): void }) {
+  async function dismiss(event: MouseEvent, close: () => void) {
     const hadFocus = document.activeElement === event.currentTarget;
-    message.set('');
+    close();
     if (!hadFocus) return;
     await tick(); // the button is gone, or the next message's has taken its place
     const next = document.querySelector<HTMLElement>('.restore-notice button')
@@ -46,7 +46,7 @@
   {#if opened && $restoreNotice}
     <div class="restore-notice">
       <p>⚠ {$restoreNotice}</p>
-      <button type="button" onclick={(event) => dismiss(event, restoreNotice)}>OK</button>
+      <button type="button" onclick={(event) => dismiss(event, () => restoreNotice.set(''))}>OK</button>
     </div>
   {/if}
 </div>
@@ -54,7 +54,7 @@
   {#if opened && !$restoreNotice && $restoreDone}
     <div class="restore-notice done">
       <p>{$restoreDone}</p>
-      <button type="button" onclick={(event) => dismiss(event, restoreDone)}>OK</button>
+      <button type="button" onclick={(event) => dismiss(event, dismissRestoreDone)}>OK</button>
     </div>
   {/if}
 </div>

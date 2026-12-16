@@ -43,8 +43,12 @@ export interface StartupRestoreSteps<Database extends { close(): Promise<void> }
   notify(message: string): void;
   /** Tell the person, once the app is open, that their data is now what the backup held. */
   restored(message: string): void;
-  /** Record that `restored` has been said, so that a later start does not say it again. */
-  announced(): Promise<void>;
+  /**
+   * The same, for a restore confirmed at an earlier start, unless a message
+   * about it is already waiting to be read. (The native side goes on saying
+   * that a restore is unannounced until the person has dismissed the message.)
+   */
+  restoredEarlier(message: string): void;
 }
 
 const RESTORED = 'Your backup has been restored. The app now shows the data from that backup.';
@@ -64,12 +68,9 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
     );
   }
   // Data is never replaced without a word. A restore is confirmed natively a moment before this
-  // code can say so: if the app stopped in that moment, it is said at this start instead.
-  // (First, so that anything else this start has to say is shown before it.)
-  if (restore.restoredEarlier) {
-    steps.restored(RESTORED);
-    await steps.announced().catch(() => {});
-  }
+  // code can say so, and the message is only known to have been read once it is dismissed: until
+  // then every start is told of it, and says it unless it is already waiting to be read.
+  if (restore.restoredEarlier) steps.restoredEarlier(RESTORED);
   // A second staged file found beside a restore that still had to be settled: set aside, never applied.
   const alsoSetAside = restore.keptAs && restore.outcome !== 'expired' && restore.outcome !== 'recovered'
     ? ` (Another restore that was waiting was not applied. It is kept in the app's data folder as ${restore.keptAs}.)`
@@ -142,6 +143,5 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
   // Said every time, so that data is never replaced without a word: a restore is
   // asked for on purpose, but the restart that applies it can come later than expected.
   steps.restored(`${RESTORED}${alsoSetAside}`);
-  await steps.announced().catch(() => {});
   return db;
 }

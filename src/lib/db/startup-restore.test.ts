@@ -47,7 +47,7 @@ function startup(options: {
     },
     notify: (message: string) => { notices.push(message); },
     restored: (message: string) => { done.push(message); calls.push('restored'); },
-    announced: async () => { calls.push('announced'); },
+    restoredEarlier: (message: string) => { done.push(message); calls.push('restoredEarlier'); },
   };
   return { steps, calls, notices, done, openDatabases: () => openDatabases };
 }
@@ -69,7 +69,7 @@ describe('opening the database at startup', () => {
   test('a restore that opens is confirmed before the app is used', async () => {
     const app = startup({ outcome: 'applied' });
     await openAfterStartupRestore(app.steps);
-    expect(app.calls).toEqual(['begin', 'openRestored', 'confirm', 'restored', 'announced']);
+    expect(app.calls).toEqual(['begin', 'openRestored', 'confirm', 'restored']);
     expect(app.notices).toEqual([]);
     expect(app.openDatabases()).toBe(1);
   });
@@ -91,8 +91,8 @@ describe('opening the database at startup', () => {
     const app = startup({ outcome: 'none', restoredEarlier: true });
     await openAfterStartupRestore(app.steps);
     expect(app.done).toEqual(['Your backup has been restored. The app now shows the data from that backup.']);
-    // Said, recorded as said, and only then is the data opened.
-    expect(app.calls).toEqual(['begin', 'restored', 'announced', 'open']);
+    // Said through the step that leaves a waiting message alone; nothing here records it as read.
+    expect(app.calls).toEqual(['begin', 'restoredEarlier', 'open']);
 
     // Together with whatever else that start found: both are said.
     const both = startup({ outcome: 'expired', keptAs: 'restore-not-applied.db', restoredEarlier: true });

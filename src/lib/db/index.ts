@@ -21,6 +21,16 @@ export const restoreNotice = keptUntilDismissed('invoice.restoreNotice');
 export const restoreDone = keptUntilDismissed('invoice.restoreDone');
 
 /**
+ * The person has read that their backup was restored. Only now is the native
+ * note of it removed (see `restore-unannounced` in src-tauri/src/restore.rs):
+ * until then, a start that finds the message gone for any reason says it again.
+ */
+export function dismissRestoreDone(): void {
+  restoreDone.set('');
+  if (isTauri()) void invoke<void>('restore_announced').catch(() => { /* said again at the next start */ });
+}
+
+/**
  * A message that stays until the person dismisses it (sets it to ''), even if
  * the page is reloaded or the app closed before they have seen it: what
  * happened to their data at one start is not found out again at the next.
@@ -84,7 +94,7 @@ function openAfterPendingRestore(): Promise<Db> {
     // does not take away news of a restore that has not been read yet: it is shown after it.
     notify: (message) => restoreNotice.set(message),
     restored: (message) => { restoreNotice.set(''); restoreDone.set(message); },
-    announced: () => invoke<void>('restore_announced'),
+    restoredEarlier: (message) => restoreDone.update((waiting) => waiting || message),
   });
 }
 
