@@ -56,6 +56,9 @@ describe('a type guessed from an expense description', () => {
     // A shop's name, a kind of subscription, a kind of licence: none says what the expense was.
     expect(suggested('Canadian Tire washer fluid')).toBeNull();
     expect(suggested('Canadian Tire')).toBeNull();
+    expect(suggested('Canadian Tire Canadian Tire')).toBeNull();
+    expect(suggested('Natural gas for home office')).toBeNull();
+    expect(suggested('Gas, and natural gas')).toBe('Fuel');
     expect(suggested('Car wash subscription')).toBeNull();
     expect(suggested('Windows licence')).toBeNull();
     expect(suggested('Conference registration')).toBeNull();
@@ -84,11 +87,24 @@ describe('a type guessed from an expense description', () => {
     const added = (name: string, id: number): ExpenseType => ({ id, category: 'general', name, active: true });
     const odd: ExpenseType[] = [...types, added('C++', 200), added('constructor', 201), added('__proto__', 202), added('toString', 203), added('&', 204), added('a.b', 205)];
     expect(suggested('C grade inspection', odd)).toBeNull();
+    expect(suggested('C Training', [...odd, added('C++ Training', 210)])).toBeNull();
+    expect(suggested('Invoice #407', [...odd, added('407', 211)])).toBeNull();
+    expect(suggested('R&D materials', [...odd, added('R&D', 212)])).toBeNull();
+    expect(suggested('Meals & entertainment, client lunch', [...odd, added('Meals & entertainment', 213)])).toBe('Meals & entertainment');
     expect(suggested('Fuel', odd)).toBe('Fuel');
     expect(suggested('constructor fees', odd)).toBe('constructor');
-    expect(suggested('proto', odd)).toBe('__proto__');
+    expect(suggested('proto', odd)).toBeNull();
     expect(suggested('Lunch', odd)).toBeNull();
     expect(suggested('a b', odd)).toBeNull();
+  });
+
+  test('the starter words belong to the starter type in its own section, not to a namesake', () => {
+    const namesake: ExpenseType = { id: 300, category: 'general', name: 'Fuel', active: true };
+    const general = [...types.filter((type) => type.category === 'general'), namesake];
+    // By its own name, like any type the person added; not by "diesel" or "gas".
+    expect(suggested('Fuel for the generator', general)).toBe('Fuel');
+    expect(suggested('Diesel', general)).toBeNull();
+    expect(suggested('Gas', general)).toBeNull();
   });
 
   test('only among the types the expense may take', () => {

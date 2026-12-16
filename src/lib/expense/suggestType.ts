@@ -6,36 +6,39 @@ import type { ExpenseType } from './types';
  * before types existed. A person agrees to the guesses before any is saved,
  * all of them at once, so a guess has to be a safe one:
  *
- * - For a type the app started with, only the words listed below, which say
- *   that kind of expense and little else.
- * - For a type the person added, only its whole name.
+ * - For a type the app started with (by its name and its section), only the
+ *   words listed below, which say that kind of expense and little else.
+ * - For a type the person added, only its whole name, and only a name made
+ *   of words: not a number ("407") nor one whose signs carry meaning ("C++").
  * - Whole words only ("Gasket" is not gas), singular or plural.
  * - Nothing when two types fit, or none does.
  */
 
-/** Words that say one of the starter types, keyed by that type's name in lower case. */
+/** Words that say one of the starter types, keyed by that type's section and its name in lower case. */
 const WORDS_FOR = new Map<string, readonly string[]>([
-  ['fuel', ['fuel', 'gas', 'gasoline', 'petrol', 'diesel', 'fill up', 'fillup']],
-  ['tires', ['tire', 'tyre']],
-  ['repairs & maintenance', ['repair', 'maintenance', 'oil change', 'brake', 'mechanic', 'tune up', 'wiper', 'alignment']],
-  ['insurance', ['insurance']],
-  ['parking & tolls', ['parking', 'toll', '407 etr', '407etr']],
-  ['licence & registration', [
+  ['vehicle:fuel', ['fuel', 'gas', 'gasoline', 'petrol', 'diesel', 'fill up', 'fillup']],
+  ['vehicle:tires', ['tire', 'tyre']],
+  ['vehicle:repairs & maintenance', ['repair', 'maintenance', 'oil change', 'brake', 'mechanic', 'tune up', 'wiper', 'alignment']],
+  ['vehicle:insurance', ['insurance']],
+  ['vehicle:parking & tolls', ['parking', 'toll', '407 etr', '407etr']],
+  ['vehicle:licence & registration', [
     'licence plate', 'license plate', 'plate sticker', 'plate renewal', 'vehicle registration', 'car registration',
     'licence renewal', 'license renewal', 'drivers licence', 'drivers license', 'driver s licence', 'driver s license',
   ]],
-  ['computer & equipment', ['computer', 'laptop', 'monitor', 'tablet', 'keyboard']],
-  ['software & subscriptions', ['software']],
-  ['phone & internet', ['phone', 'internet', 'wifi', 'wi fi']],
-  ['office supplies', ['office supplies', 'printer paper', 'copy paper', 'printer ink', 'ink', 'toner', 'pen', 'envelope', 'stapler']],
-  ['professional fees', ['accountant', 'bookkeeping', 'bookkeeper', 'lawyer', 'legal fee', 'professional fee']],
+  ['general:computer & equipment', ['computer', 'laptop', 'monitor', 'tablet', 'keyboard']],
+  ['general:software & subscriptions', ['software']],
+  ['general:phone & internet', ['phone', 'internet', 'wifi', 'wi fi']],
+  ['general:office supplies', ['office supplies', 'printer paper', 'copy paper', 'printer ink', 'ink', 'toner', 'pen', 'envelope', 'stapler']],
+  ['general:professional fees', ['accountant', 'bookkeeping', 'bookkeeper', 'lawyer', 'legal fee', 'professional fee']],
 ]);
 
-/** Names that hold one of the words above without meaning it. Taken out of a description before it is read. */
-const NOT_WHAT_THEY_SAY = ['canadian tire'];
+/** Phrases that hold one of the words above without meaning it. Taken out of a description before it is read. */
+const NOT_WHAT_THEY_SAY = /(?:^| )(?:canadian tire|natural gas)(?= |$)/gu;
 
-/** A name shorter than this, letters and digits counted, says too little to match on ("C++" is one letter). */
-const SHORTEST_NAME = 3;
+/** A name with fewer letters than this says too little to match on. */
+const FEWEST_LETTERS = 3;
+/** A name of words, with only the signs that join words: one that reads the same with them taken out. */
+const WORDS_ONLY = /^[\p{L}\p{M}\p{N}\s&,.'’\-/]+$/u;
 
 /** Lower case, accents off, everything but letters and digits turned into single spaces. */
 function plain(text: string): string {
@@ -56,10 +59,12 @@ function wholeWords(phrases: readonly string[]): RegExp | null {
 
 /** What in a description points at `type`. */
 function cue(type: ExpenseType): RegExp | null {
-  const starter = WORDS_FOR.get(type.name.trim().toLowerCase());
+  const starter = WORDS_FOR.get(`${type.category}:${type.name.trim().toLowerCase()}`);
   if (starter) return wholeWords(starter);
+  if (!WORDS_ONLY.test(type.name)) return null;
   const name = plain(type.name);
-  return name.replaceAll(' ', '').length >= SHORTEST_NAME ? wholeWords([name]) : null;
+  const letters = name.match(/\p{L}/gu)?.length ?? 0;
+  return letters >= FEWEST_LETTERS ? wholeWords([name]) : null;
 }
 
 /**
@@ -75,8 +80,7 @@ export function expenseTypeSuggester(
     return pattern ? [{ type, pattern }] : [];
   });
   return (description, mayTake = () => true) => {
-    let text = plain(description);
-    for (const phrase of NOT_WHAT_THEY_SAY) text = ` ${text} `.replaceAll(` ${phrase} `, ' ').trim();
+    const text = plain(description).replace(NOT_WHAT_THEY_SAY, ' ').trim();
     if (!text) return null;
     let found: ExpenseType | null = null;
     for (const { type, pattern } of cues) {

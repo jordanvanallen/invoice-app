@@ -68,7 +68,10 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
   if (restore.outcome === 'recovered') {
     steps.notify(
       'The app\'s data file was missing. The copy kept from before your last restore has been put back; '
-      + 'anything entered since that restore is not in it. If you have a newer backup, restore it from Settings → Backups.',
+      + 'anything entered since that restore is not in it. If you have a newer backup, restore it from Settings → Backups.'
+      + (restore.keptAs
+        ? ` (A restore that was started some time ago and never finished was also found. It was not applied; it is kept in the app's data folder as ${restore.keptAs}.)`
+        : ''),
     );
   }
   if (restore.outcome === 'missing') {

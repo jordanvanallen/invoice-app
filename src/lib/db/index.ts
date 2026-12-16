@@ -5,7 +5,7 @@ import { createTauriDb } from './tauri-adapter';
 import { runMigrations } from './migrate';
 import { INTEGRITY_CHECK_SQL } from './backup';
 import { openAfterStartupRestore, type StartupRestore } from './startup-restore';
-import { REQUIRED_TABLES } from './restore';
+import { validateBackup } from './restore';
 
 const LIVE_DB = 'sqlite:invoice.db';
 
@@ -50,13 +50,10 @@ async function openChecked(restoredBackup = false): Promise<Db & { close(): Prom
   const db = await createTauriDb(LIVE_DB);
   try {
     if (restoredBackup) {
-      // Before the upgrade, which would turn an empty file into empty books.
-      const tables = new Set((await db.select<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table'",
-      )).map((row) => row.name));
-      if (REQUIRED_TABLES.some((table) => !tables.has(table))) {
-        throw new Error('the file is not an Invoice Maker backup');
-      }
+      // The check the Backups screen makes before it stages a file, made again on the file
+      // that arrived: before the upgrade, which would turn an empty file into empty books.
+      const check = await validateBackup(db);
+      if (!check.ok) throw new Error((check.reason ?? 'the file is not an Invoice Maker backup').replace(/\.$/, ''));
     }
     await runMigrations(db);
     const rows = await db.select<{ integrity_check: string }>(INTEGRITY_CHECK_SQL);
@@ -83,8 +80,9 @@ function openAfterPendingRestore(): Promise<Db> {
     openRestored: () => openChecked(true),
     confirm: () => invoke<void>('confirm_restore'),
     reject: () => invoke<boolean>('reject_restore'),
-    notify: (message) => restoreNotice.set(message),
-    restored: (message) => restoreDone.set(message),
+    // One result at a time: what an earlier start said no longer describes the books.
+    notify: (message) => { restoreDone.set(''); restoreNotice.set(message); },
+    restored: (message) => { restoreNotice.set(''); restoreDone.set(message); },
   });
 }
 

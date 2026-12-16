@@ -11,6 +11,7 @@
   import { loadSettings, isFirstRun } from '$lib/stores/settings';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
+  import { tick } from 'svelte';
   let { children } = $props();
 
   async function init() {
@@ -21,16 +22,42 @@
     else if (!isFirstRun(s) && onSetup) await goto('/');
   }
   const ready = init();
+  /** True once the data has been opened: what happened to it is said over the app, not over a screen that could not open it. */
+  let opened = $state(false);
+  void ready.then(() => { opened = true; }, () => {});
 
   const isSetup = $derived($page.url.pathname === '/setup');
 
   /** Close a restore message. Focus must not be left on a button that is no longer there. */
-  function dismiss(event: MouseEvent, message: { set(value: string): void }) {
+  async function dismiss(event: MouseEvent, message: { set(value: string): void }) {
     const hadFocus = document.activeElement === event.currentTarget;
     message.set('');
-    if (hadFocus) document.querySelector<HTMLElement>('nav a, main a, main button, main input')?.focus();
+    if (!hadFocus) return;
+    await tick(); // the button is gone, or the next message's has taken its place
+    const next = document.querySelector<HTMLElement>('.restore-notice button')
+      ?? document.querySelector<HTMLElement>('nav a, main a, main button, main input, input, button, a');
+    next?.focus();
   }
 </script>
+
+<!-- Both regions are always on the page, so that what appears in them is read out; and first on it,
+     so that OK is the first stop for the Tab key and not the last. -->
+<div role="alert">
+  {#if opened && $restoreNotice}
+    <div class="restore-notice">
+      <p>⚠ {$restoreNotice}</p>
+      <button type="button" onclick={(event) => dismiss(event, restoreNotice)}>OK</button>
+    </div>
+  {/if}
+</div>
+<div role="status">
+  {#if opened && !$restoreNotice && $restoreDone}
+    <div class="restore-notice done">
+      <p>{$restoreDone}</p>
+      <button type="button" onclick={(event) => dismiss(event, restoreDone)}>OK</button>
+    </div>
+  {/if}
+</div>
 
 {#if $restoreWaiting}
   <!-- Instead of the app, not over it: a restore is staged and will replace the data at the
@@ -66,24 +93,6 @@
   </div>
 {/await}
 {/if}
-
-<!-- Both regions are always on the page, so that what appears in them is read out. -->
-<div role="alert">
-  {#if $restoreNotice}
-    <div class="restore-notice">
-      <p>⚠ {$restoreNotice}</p>
-      <button type="button" onclick={(event) => dismiss(event, restoreNotice)}>OK</button>
-    </div>
-  {/if}
-</div>
-<div role="status">
-  {#if !$restoreNotice && $restoreDone}
-    <div class="restore-notice done">
-      <p>{$restoreDone}</p>
-      <button type="button" onclick={(event) => dismiss(event, restoreDone)}>OK</button>
-    </div>
-  {/if}
-</div>
 
 <GlobalToast />
 <UpdatePrompt />

@@ -119,7 +119,9 @@
     try {
       await load();
     } catch (error) {
-      actionError = `Couldn't refresh the list: ${errorMessage(error)}`;
+      // As after the suggested types: not a list that no longer shows what is saved.
+      loadError = errorMessage(error);
+      loadState = 'error';
     } finally {
       savingItem = null;
     }
