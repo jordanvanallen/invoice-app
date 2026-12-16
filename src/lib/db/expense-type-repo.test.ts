@@ -87,6 +87,39 @@ describe('expense type list', () => {
     await renameExpenseType(db, await typeId(db, 'general', 'Office supplies'), 'Fuel');
   });
 
+  test('a name is a label: at most 60 characters, for a new type or a new name', async () => {
+    const db = await freshDb();
+    const sixty = 'Professional development, courses and certification renewals';
+    expect([...sixty].length).toBe(60);
+    const id = await addExpenseType(db, 'general', `  ${sixty}  `);
+    expect((await listExpenseTypes(db)).find((type) => type.id === id)?.name).toBe(sixty);
+
+    await expect(addExpenseType(db, 'general', `${sixty}!`))
+      .rejects.toThrow('An expense type name can be at most 60 characters.');
+    const tires = await typeId(db, 'vehicle', 'Tires');
+    await expect(renameExpenseType(db, tires, 'T'.repeat(61)))
+      .rejects.toThrow('An expense type name can be at most 60 characters.');
+    expect((await listExpenseTypes(db)).find((type) => type.id === tires)?.name).toBe('Tires');
+    // Counted as the characters a person sees, not as the units they are stored in.
+    await renameExpenseType(db, tires, '🚗'.repeat(60));
+  });
+
+  test('a longer name saved before the limit is left alone and can still be switched back on', async () => {
+    const db = await freshDb();
+    const long = 'A type named before there was any limit on how long a name could be, kept as it is';
+    await db.execute('INSERT INTO expense_types (category, name, name_key) VALUES (?, ?, ?)', ['vehicle', long, long.toLowerCase()]);
+    const entry = (await listExpenseTypes(db)).find((type) => type.name === long);
+    if (!entry) throw new Error('fixture');
+    await setExpenseTypeActive(db, entry.id, false);
+
+    // Adding the same name again reuses it, as for any other name.
+    expect(await addExpenseType(db, 'vehicle', long.toUpperCase())).toBe(entry.id);
+    expect((await listExpenseTypes(db)).find((type) => type.id === entry.id)).toMatchObject({ name: long, active: true });
+    // It can be renamed to something shorter, not to something as long.
+    await expect(renameExpenseType(db, entry.id, `${long}.`)).rejects.toThrow('at most 60 characters');
+    await renameExpenseType(db, entry.id, 'Named before the limit');
+  });
+
   test('deletes an unused type and clears it from drafts', async () => {
     const db = await freshDb();
     const tires = await typeId(db, 'vehicle', 'Tires');

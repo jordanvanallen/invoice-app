@@ -3,6 +3,7 @@
   import { getDb } from '$lib/db';
   import type { CatalogEntry } from '$lib/db/catalog-repo';
   import {
+    EXPENSE_TYPE_NAME_MAX,
     addExpenseType,
     deleteExpenseTypeIfUnused,
     listExpenseTypes,
@@ -87,7 +88,7 @@
   <h2 id="expense-types-{category}">{title}</h2>
 
   <div class="add">
-    <input aria-label={`Add a type to ${title}`} placeholder={withoutExample(addLabel)} bind:value={newName}
+    <input aria-label={`Add a type to ${title}`} placeholder={withoutExample(addLabel)} bind:value={newName} maxlength={EXPENSE_TYPE_NAME_MAX}
       onkeydown={(e) => e.key === 'Enter' && add()} />
     <BigButton onclick={add}>Add</BigButton>
   </div>
@@ -100,7 +101,7 @@
     <ul>
       {#each entries as e (e.id)}
         <li class:inactive={!e.active}>
-          <input aria-label={`Rename ${noun} ${e.name}`} class="name" value={e.name} use:fitToText={e.name} onmouseenter={showFullValueIfCut}
+          <input aria-label={`Rename ${noun} ${e.name}`} class="name" value={e.name} maxlength={EXPENSE_TYPE_NAME_MAX} use:fitToText={e.name} onmouseenter={showFullValueIfCut}
             onblur={(ev) => rename(e, (ev.currentTarget as HTMLInputElement).value)} />
           <span class="acts">
             <button aria-label={`${e.active ? 'Deactivate' : 'Activate'} ${noun} ${e.name}`}

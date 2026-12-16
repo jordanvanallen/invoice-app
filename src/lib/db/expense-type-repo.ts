@@ -10,6 +10,20 @@ interface ExpenseTypeRow {
   active: number;
 }
 
+/**
+ * The most characters a type's name may have. A type is a label ("Fuel",
+ * "Office supplies"): it heads a group in every report and sits beside each
+ * expense in the editor, and past about this length it crowds both.
+ * A name saved before this limit existed is left as it is.
+ */
+export const EXPENSE_TYPE_NAME_MAX = 60;
+
+function tooLong(name: string): boolean {
+  return [...name].length > EXPENSE_TYPE_NAME_MAX;
+}
+
+const TOO_LONG = `An expense type name can be at most ${EXPENSE_TYPE_NAME_MAX} characters.`;
+
 function nameKey(name: string): string {
   return name.trim().toLowerCase();
 }
@@ -43,6 +57,14 @@ export async function addExpenseType(db: Db, category: ExpenseCategory, name: st
   if (!trimmed) throw new Error('Name is required.');
   if (!isExpenseCategory(category)) throw new Error('Choose the Vehicle or General/Admin section.');
   const key = nameKey(trimmed);
+  if (tooLong(trimmed)) {
+    // (A name that long already in the section can still be switched back on by adding it again.)
+    const [already] = await db.select<{ id: number }>(
+      'SELECT id FROM expense_types WHERE category = ? AND name_key = ?',
+      [category, key],
+    );
+    if (!already) throw new Error(TOO_LONG);
+  }
   await db.execute(
     `INSERT INTO expense_types (category, name, name_key) VALUES (?, ?, ?)
      ON CONFLICT(category, name_key) DO UPDATE SET active = 1`,
@@ -59,6 +81,7 @@ export async function addExpenseType(db: Db, category: ExpenseCategory, name: st
 export async function renameExpenseType(db: Db, id: number, name: string): Promise<void> {
   const trimmed = name.trim();
   if (!trimmed) throw new Error('Name is required.');
+  if (tooLong(trimmed)) throw new Error(TOO_LONG);
   const key = nameKey(trimmed);
   const [existing] = await db.select<{ id: number }>(
     `SELECT other.id FROM expense_types other
