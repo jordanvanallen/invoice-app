@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { printable, provideFonts, type FontRegistry } from './fallbackFonts';
+import { printable, provideFonts, withRoomToBreak, type FontRegistry } from './fallbackFonts';
 
 function registry(): FontRegistry & { files: Map<string, Uint8Array>; fonts: Record<string, unknown> } {
   const files = new Map<string, Uint8Array>();
@@ -64,29 +64,46 @@ describe('a document made ready for the PDF', () => {
     });
   });
 
-  test('a long stretch with symbols in it gets a place to break on each side of every symbol', () => {
-    const pieces = (text: string) => (printable({ content: [{ text }] }).doc as unknown as { content: Array<{ text: unknown }> }).content[0].text;
-    const tick = { text: '☑', font: 'PdfEmoji' };
-    const star = { text: '★', font: 'PdfCjk' };
-    const gap = '\u200b';
+  const pieces = (text: string) => (printable({ content: [{ text }] }).doc as unknown as { content: Array<{ text: unknown }> }).content[0].text;
+  const gap = '\u200b';
+  const tick = { text: '☑', font: 'PdfEmoji' };
+  const star = { text: '★', font: 'PdfCjk' };
+
+  test('symbols standing together with no place to break get one on each side of every symbol', () => {
     expect(pieces('☑☑☑☑☑☑☑')).toEqual([tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick]);
-    expect(pieces('ab☑cd★★ef')).toEqual(['ab', gap, tick, gap, 'cd', gap, star, gap, star, gap, 'ef']);
-    // Only that stretch: the words around it are as they were.
-    expect(pieces('Paid ☑☑☑☑☑☑☑ in full')).toEqual(['Paid ', tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick, ' in full']);
-    // With Chinese in it, which needs no help: that part stays whole.
-    expect(pieces('✓✓✓北京汽车✓✓')).toEqual([
-      { text: '✓', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' }, gap,
-      { text: '北京汽车', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' },
-    ]);
+    expect(pieces('ab☑cd★★ef☑')).toEqual(['ab', gap, tick, gap, 'cd', gap, star, gap, star, gap, 'ef', gap, tick]);
+    // Three of them in a word are left alone: together they are no wider than a short word.
+    expect(pieces('ab☑cd★★ef')).toEqual(['ab', tick, 'cd', { text: '★★', font: 'PdfCjk' }, 'ef']);
+    // Only that word: the words around it are as they were.
+    expect(pieces('Paid ☑☑☑☑☑ in full')).toEqual(['Paid ', tick, gap, tick, gap, tick, gap, tick, gap, tick, ' in full']);
   });
 
-  test('a short stretch, or one with no such symbol, has nothing added to it', () => {
-    const pieces = (text: string) => (printable({ content: [{ text }] }).doc as unknown as { content: Array<{ text: unknown }> }).content[0].text;
+  test('so do letters in boxes, which are emoji a line cannot be broken between', () => {
+    const boxed = { text: '🅰️', font: 'PdfCjk' };
+    expect(pieces('🅰️🅰️🅰️🅰️🅰️')).toEqual([boxed, gap, boxed, gap, boxed, gap, boxed, gap, boxed]);
+  });
+
+  test('and a long row of closing marks after a Chinese word', () => {
+    const cjk = (text: string) => ({ text, font: 'PdfCjk' });
+    expect(pieces('太好了！！！！！')).toEqual([cjk('太好了'), gap, cjk('！'), gap, cjk('！'), gap, cjk('！'), gap, cjk('！'), gap, cjk('！')]);
+  });
+
+  test('a few symbols together, and writing a line can be broken inside anyway, have nothing added', () => {
     expect(pieces('Tyres✓')).toEqual(['Tyres', { text: '✓', font: 'PdfCjk' }]);
+    expect(pieces('☑☑☑')).toEqual([{ text: '☑☑☑', font: 'PdfEmoji' }]);
+    expect(pieces('Supercalifragilistic✓✓')).toEqual(['Supercalifragilistic', { text: '✓✓', font: 'PdfCjk' }]);
     expect(pieces('東京→大阪')).toEqual([{ text: '東京→大阪', font: 'PdfCjk' }]);
-    expect(pieces('北京汽车检测有限公司')).toEqual([{ text: '北京汽车检测有限公司', font: 'PdfCjk' }]);
+    expect(pieces('✓✓✓北京汽车检测有限公司✓✓')).toEqual([{ text: '✓✓✓北京汽车检测有限公司✓✓', font: 'PdfCjk' }]);
+    expect(pieces('好的。')).toEqual([{ text: '好的。', font: 'PdfCjk' }]);
     expect(pieces('👍👍👍👍👍👍👍👍')).toEqual([{ text: '👍👍👍👍👍👍👍👍', font: 'PdfEmoji' }]);
-    expect(JSON.stringify(printable({ content: [{ text: `REF${'A1B2'.repeat(20)}` }] }).doc)).not.toContain('\u200b');
+    expect(pieces('현대자동차 주식회사')).toEqual([{ text: '현대자동차', font: 'PdfCjk' }, ' ', { text: '주식회사', font: 'PdfCjk' }]);
+    expect(JSON.stringify(printable({ content: [{ text: `REF${'A1B2'.repeat(20)}` }] }).doc)).not.toContain(gap);
+  });
+
+  test('text is never changed otherwise: without the added places it is what was typed', () => {
+    for (const text of ['☑☑☑☑☑☑☑ a☑b★c☑d★ 太好了！！！！！！', 'Toronto→Ottawa→Montréal', '🅰️🅱️🆎🅾️🆑🆒 ok', ' \n☑☑☑☑☑☑\t']) {
+      expect(withRoomToBreak(text).filter((part) => part !== gap).join(''), text).toBe(text);
+    }
   });
 
   test('in the main font only, nothing names another font', () => {

@@ -172,7 +172,7 @@ For a report locked before the Vehicle and General/Admin sections existed, the t
 - **Types**: each type under its section, for example Fuel and Tires under Vehicle expenses.
 - **Every expense**: each expense with its date, description, and report number, grouped under its type.
 
-**Export expense summary** (and each year’s **Export … summary**) saves a PDF at the level of detail you have chosen, and **Print** in the Breakdown box prints the same thing (so does **Command‑P** on a Mac, or **Ctrl‑P** on Windows). On a Mac, **Print** opens the Mac’s print dialog with the summary in it, set out as in the exported PDF.
+**Export expense summary** (and each year’s **Export … summary**) saves a PDF at the level of detail you have chosen, and **Print** in the Breakdown box prints the same thing (so does **Command‑P** on a Mac, or **Ctrl‑P** on Windows). On a Mac, **Print** opens the Mac’s print dialog with the summary in it, set out as in the exported PDF. If the summary has text the PDF cannot show as typed (a name in Arabic or Hebrew, say), it is printed as it appears on screen instead.
 
 ### Create a car mileage report
 

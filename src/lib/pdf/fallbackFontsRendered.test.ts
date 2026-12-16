@@ -4,7 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { ReportDoc } from '../report/reportDoc';
+import { buildExpenseSnapshot } from '../expense/snapshot';
 import type { ExpenseSnapshot } from '../expense/types';
+import type { Settings } from '../types';
 import type { MileageSnapshot } from '../mileage/types';
 
 /**
@@ -19,6 +21,13 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
     return new Uint8Array(readFileSync(join('src-tauri/resources/fonts', basename(path))));
   },
 }));
+
+const settings: Settings = {
+  inspectorName: 'Jane Tester', inspectorAddress: '123 Test Street', inspectorNumber: 'ON-42',
+  gstHstRegistrationNumber: '', billToName: '', billToAddress: '', registered: false,
+  taxRateBp: 0, defaultCompletedFeeCents: 0, defaultNoshowFeeCents: 0,
+  paymentEmail: '', footerNotes: '', logoDataUrl: '',
+};
 
 function pdftotextAvailable(): boolean {
   try {
@@ -157,6 +166,10 @@ describe.skipIf(!pdftotextAvailable())('that text in the finished PDF', () => {
     ['letters and symbols, turn about', 'a☑b★'.repeat(8), '☑'],
     ['arrows between place names', 'Toronto→Ottawa→Montréal→Québec→Halifax→Moncton', '→'],
     ['symbols run into Chinese', `${'✓'.repeat(9)}北京汽车检测有限公司${'★'.repeat(9)}`, '✓'],
+    ['letters in boxes', '🅰️'.repeat(10), '🅰'],
+    ['a long run of letters in boxes', '🅰️🅱️'.repeat(20), '🅱'],
+    ['a row of exclamation marks after a Chinese word', `太好了${'！'.repeat(14)}`, '！'],
+    ['keycaps', '1️⃣2️⃣3️⃣'.repeat(6), '⃣'],
   ])('%s with no spaces stays inside its column, and the columns after it stay on the sheet', async (_label, purpose, counted) => {
     // pdfmake never breaks a line between two symbols, so a run of them was one unbreakable word:
     // wide enough, in these fonts, to push a mileage report's odometer readings off the sheet.
@@ -175,6 +188,33 @@ describe.skipIf(!pdftotextAvailable())('that text in the finished PDF', () => {
     expect(text).toMatch(/100,?153/);
     // Every character is there, three times over (from, to, purpose).
     expect(text.split(counted).length - 1).toBe(3 * (purpose.split(counted).length - 1));
+  });
+
+  test.each([
+    ['in Chinese', '这是一个很长的中文描述用来测试自动换行。'.repeat(110), '很', 110],
+    ['in English', 'Brake work on the front axle, with new pads and rotors. '.repeat(120), 'pads', 120],
+    ['in emoji', '👍'.repeat(2500), '👍', 2500],
+  ])('an expense report whose first expense has pages of description %s still prints that expense', async (_label, description, counted, times) => {
+    // Kept on one page with its section's headings, a row taller than a page was left out of the
+    // PDF, table and all, while its amount stayed in the totals.
+    const { expensePdfBytes } = await import('./generate');
+    const snapshot = buildExpenseSnapshot({
+      seq: 7, year: 2026, reportDate: '2026-07-15', periodStart: '2026-07-01', periodEnd: '2026-07-15',
+      items: [
+        { position: 0, category: 'vehicle', date: '2026-07-02', description: `STARTMARK ${description} ENDMARK`, amountCents: 26_271 },
+        { position: 1, category: 'vehicle', date: '2026-07-03', description: 'Parking', amountCents: 800 },
+        { position: 2, category: 'general', date: '2026-07-04', description: 'Postage', amountCents: 300 },
+      ],
+    }, settings, 7);
+    const text = pdfText(await expensePdfBytes(snapshot));
+    expect(text).toContain('STARTMARK');
+    expect(text).toContain('ENDMARK');
+    expect(text.split(counted).length - 1).toBe(times);
+    expect(text).toContain('2026-07-02');
+    // Its own amount on its row, as well as in the subtotal.
+    expect(text.split('$262.71').length - 1).toBe(1);
+    expect(text).toContain('Parking');
+    expect(text).toMatch(/Vehicle expenses subtotal\s+\$270\.71/);
   });
 
   test.each([

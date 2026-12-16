@@ -237,6 +237,11 @@
     <button type="button" class="plain" onclick={close}>Close</button>
   </header>
 
+  <!-- For screen readers: said when a save has finished. Always on the page, and outside the part
+       below that is taken away while the list reloads: a screen reader announces what is put into
+       a status region, not a region that arrives already full. -->
+  <p class="said" role="status">{savedNote && !dirty ? savedNote : ''}</p>
+
   {#if loadState === 'loading'}
     <p class="body" role="status">Loading earlier invoices…</p>
   {:else if loadState === 'error'}
@@ -347,9 +352,8 @@
         {:else if saveError && JSON.stringify(rows) === saveErrorRows}
           <p class="error" role="alert">{saveError}</p>
         {/if}
-        <!-- Always on the page, and filled in when there is something to say: a screen reader
-             announces what is put into a status region, not a region that arrives already full. -->
-        <div role="status">{#if savedNote && !dirty}<p class="ok">{savedNote}</p>{/if}</div>
+        <!-- (Shown here; said by the status region at the top of the card.) -->
+        {#if savedNote && !dirty}<p class="ok">{savedNote}</p>{/if}
         {#if missing.length > 0}
           <p class="muted">Still to enter: {formatInvoiceNumberList(missing)}</p>
         {:else if listed && limit !== null && limit > 0}
@@ -368,6 +372,7 @@
 
 <style>
   h2:focus { outline: none; }
+  .said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .earlier { container-type: inline-size; margin: 0 0 var(--sp-6); background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow-card); }
   header { display: flex; align-items: center; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4); background: var(--accent-tint); border-bottom: 1px solid var(--border); border-radius: var(--r-lg) var(--r-lg) 0 0; }
   h2 { margin: 0 auto 0 0; font-size: var(--fs-lg); font-weight: 600; }

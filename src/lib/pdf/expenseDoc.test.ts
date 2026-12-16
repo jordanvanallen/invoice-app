@@ -249,6 +249,22 @@ describe('buildExpenseDoc for sectioned reports', () => {
     ]);
   });
 
+  test('keeps a section\'s first expense with its headings, unless that expense is too long to promise room for', () => {
+    const tables = (description: string) => {
+      const doc = buildExpenseDoc(sectioned([
+        row({ position: 0, category: 'vehicle', description, amountCents: 800 }),
+        row({ position: 1, category: 'general', description: 'Postage', amountCents: 300 }),
+      ]));
+      return (doc.content as Array<{ table?: { headerRows?: number; keepWithHeaderRows?: number } }>)
+        .filter((node) => node.table?.headerRows === 2).map((node) => node.table);
+    };
+    expect(tables('Fuel').map((table) => table?.keepWithHeaderRows)).toEqual([1, 1]);
+    expect(tables('F'.repeat(1000)).map((table) => table?.keepWithHeaderRows)).toEqual([1, 1]);
+    // Kept together, headings and a description of a page or more do not fit on any page, and
+    // pdfmake leaves the whole table out. This one starts under its headings and runs on.
+    expect(tables('F'.repeat(1001)).map((table) => table?.keepWithHeaderRows)).toEqual([undefined, 1]);
+  });
+
   test('prints both sections even when both are empty', () => {
     const doc = buildExpenseDoc(sectioned([]));
 

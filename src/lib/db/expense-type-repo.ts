@@ -18,8 +18,9 @@ interface ExpenseTypeRow {
  */
 export const EXPENSE_TYPE_NAME_MAX = 60;
 
+/** (Counted as a text box's `maxlength` counts, so that the boxes and this agree: an emoji is two.) */
 function tooLong(name: string): boolean {
-  return [...name].length > EXPENSE_TYPE_NAME_MAX;
+  return name.length > EXPENSE_TYPE_NAME_MAX;
 }
 
 const TOO_LONG = `An expense type name can be at most ${EXPENSE_TYPE_NAME_MAX} characters.`;

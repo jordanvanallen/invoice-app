@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import * as vfsModule from 'pdfmake/build/vfs_fonts';
 import { readFileSync } from 'node:fs';
 import {
-  FALLBACK_FONT_FILES, PDF_FONT_RANGES, decodeRanges, encodeRanges, fontRuns, isSymbolInExtraFont, mainFontCovers, pdfFontCovers,
+  FALLBACK_FONT_FILES, PDF_FONT_RANGES, decodeRanges, encodeRanges, fontRuns, mainFontCovers, pdfFontCovers,
 } from './fontCoverage';
 import { CJK_FONT_COVERAGE, EMOJI_FONT_COVERAGE } from './fontCoverageData';
 
@@ -24,12 +24,6 @@ describe('which text a PDF can show', () => {
     expect(pdfFontCovers('👋🏿 🤝🏻')).toBe(false);
     // It still goes to the emoji font, tone and all, rather than come out as a box.
     expect(fontRuns('Paid 👍🏽')).toEqual([{ text: 'Paid ' }, { text: '👍🏽', font: 'PdfEmoji' }]);
-  });
-
-  test('which characters are symbols set in an extra font', () => {
-    for (const symbol of ['☑', '✓', '★', '→', '①', '❤️']) expect(isSymbolInExtraFont(symbol), symbol).toBe(true);
-    // Not what the main font draws, nor writing or picture emoji, which a line can always break between.
-    for (const other of ['a', '—', '™', '北', 'ト', '현', '。', '👍', '🇨🇦', ' ']) expect(isSymbolInExtraFont(other), other).toBe(false);
   });
 
   test('not Arabic, Hebrew, Thai or Hindi, which no font here draws', () => {

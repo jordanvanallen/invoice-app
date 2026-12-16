@@ -186,29 +186,59 @@ fn job_title(path: &Path) -> String {
 ///
 /// The dialog belongs to the main thread; this waits there only until it is
 /// up (or could not be put up, which the caller must know in order to print
-/// another way instead).
+/// another way instead). If the main thread does not get to it in time the
+/// caller is told so, and the dialog is then not shown late, on top of
+/// whatever the caller did instead: it is one or the other.
 #[cfg(target_os = "macos")]
 fn send_to_print(
     app: &AppHandle,
     window: &WebviewWindow,
     path: &Path,
 ) -> Result<&'static str, String> {
-    // (The window's address as a number: a pointer may not be handed to another thread, and
-    // the app's one window is there for as long as the app is.)
-    let ns_window = window.ns_window().map_err(|error| error.to_string())? as usize;
+    use std::sync::atomic::AtomicU8;
+    use std::sync::Arc;
+    const WAITING: u8 = 0;
+    const STARTED: u8 = 1;
+    const GIVEN_UP: u8 = 2;
+    let not_opened = || "The print dialog did not open".to_string();
+
+    let state = Arc::new(AtomicU8::new(WAITING));
     let (say, hear) = std::sync::mpsc::channel();
-    let (path, title) = (path.to_path_buf(), job_title(path));
+    let (window, path, title, on_main) = (
+        window.clone(),
+        path.to_path_buf(),
+        job_title(path),
+        state.clone(),
+    );
     app.run_on_main_thread(move || {
-        // SAFETY: `ns_window` is the address of this app's window, which is never closed
-        // while the app runs.
-        let shown =
-            unsafe { crate::print_dialog::show(ns_window as *mut std::ffi::c_void, &path, &title) };
+        let start = on_main.compare_exchange(WAITING, STARTED, Ordering::SeqCst, Ordering::SeqCst);
+        if start.is_err() {
+            return; // given up on: the report is being printed another way
+        }
+        // The window is asked for here, on the thread that owns it, and used at once: it
+        // cannot be closed in between.
+        let shown = window
+            .ns_window()
+            .map_err(|error| error.to_string())
+            // SAFETY: the pointer was just given by the live window, on the main thread.
+            .and_then(|ns_window| unsafe { crate::print_dialog::show(ns_window, &path, &title) });
         let _ = say.send(shown);
     })
     .map_err(|error| error.to_string())?;
-    hear.recv_timeout(DIALOG_WAIT)
-        .map_err(|_| "The print dialog did not open".to_string())??;
-    Ok(AS_DIALOG)
+
+    let shown = match hear.recv_timeout(DIALOG_WAIT) {
+        Ok(shown) => shown,
+        Err(_) => {
+            let give_up =
+                state.compare_exchange(WAITING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst);
+            if give_up.is_ok() {
+                return Err(not_opened());
+            }
+            // It was started just as the wait ran out: hear how it went.
+            hear.recv().map_err(|_| not_opened())?
+        }
+    };
+    shown.map(|()| AS_DIALOG)
 }
 
 /// Open the PDF in the default PDF viewer, to be printed from there.

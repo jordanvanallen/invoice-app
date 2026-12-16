@@ -90,7 +90,7 @@ describe('expense type list', () => {
   test('a name is a label: at most 60 characters, for a new type or a new name', async () => {
     const db = await freshDb();
     const sixty = 'Professional development, courses and certification renewals';
-    expect([...sixty].length).toBe(60);
+    expect(sixty.length).toBe(60);
     const id = await addExpenseType(db, 'general', `  ${sixty}  `);
     expect((await listExpenseTypes(db)).find((type) => type.id === id)?.name).toBe(sixty);
 
@@ -100,8 +100,9 @@ describe('expense type list', () => {
     await expect(renameExpenseType(db, tires, 'T'.repeat(61)))
       .rejects.toThrow('An expense type name can be at most 60 characters.');
     expect((await listExpenseTypes(db)).find((type) => type.id === tires)?.name).toBe('Tires');
-    // Counted as the characters a person sees, not as the units they are stored in.
-    await renameExpenseType(db, tires, '🚗'.repeat(60));
+    // Counted as the text boxes count: an emoji takes the room of two letters.
+    await renameExpenseType(db, tires, '🚗'.repeat(30));
+    await expect(renameExpenseType(db, tires, `${'🚗'.repeat(30)}!`)).rejects.toThrow('at most 60 characters');
   });
 
   test('a longer name saved before the limit is left alone and can still be switched back on', async () => {

@@ -32,6 +32,10 @@ pub unsafe fn show(ns_window: *mut c_void, path: &Path, job_title: &str) -> Resu
     let window = (ns_window as *const NSWindow)
         .as_ref()
         .ok_or("The app has no window to show the print dialog on")?;
+    if window.attachedSheet().is_some() {
+        // A dialog is already up on the window (the last report's, still open): one at a time.
+        return Ok(());
+    }
     let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
     let document = PDFDocument::initWithURL(PDFDocument::alloc(), &url)
         .ok_or("The report's PDF could not be read for printing")?;

@@ -87,9 +87,16 @@ describe('earlier invoices and expense types in the history routes', () => {
   test('"Saved" is put into a status region that is already on the page, so a screen reader speaks it', () => {
     const card = readSource('src/lib/components/EarlierInvoicesCard.svelte');
 
-    expect(card).toContain('<div role="status">{#if savedNote && !dirty}<p class="ok">{savedNote}</p>{/if}</div>');
+    const region = '<p class="said" role="status">{savedNote && !dirty ? savedNote : \'\'}</p>';
+    expect(card).toContain(region);
+    // Saving reloads the list, which takes the card's body away for a moment: the region has to
+    // stand outside that, before the part that depends on how the load is going.
+    expect(card.indexOf(region)).toBeGreaterThan(card.indexOf('</header>'));
+    expect(card.indexOf(region)).toBeLessThan(card.indexOf("{#if loadState === 'loading'}"));
     // Not a region that arrives together with its text: VoiceOver tends to pass over those.
     expect(card).not.toMatch(/\{#if savedNote[^}]*\}<p[^>]*role="status"/);
+    // Still shown beside the Save button.
+    expect(card).toContain('{#if savedNote && !dirty}<p class="ok">{savedNote}</p>{/if}');
   });
 
   test('expense history breaks the selected range down and exports the level shown', () => {

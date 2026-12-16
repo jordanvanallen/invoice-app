@@ -30,7 +30,20 @@ function itemTableRow(item: LegacyExpenseItem): unknown[] {
   ];
 }
 
+/**
+ * The longest description, in characters, of a first expense that is kept on
+ * the page with its section's headings. Rows kept together must fit on a page
+ * between them: pdfmake leaves the whole table out of the PDF otherwise,
+ * while its amounts stay in the totals. A thousand characters stay well under
+ * a page even in the widest there are (Chinese characters and emoji, which
+ * are twice the width of a letter). A longer one starts under its headings
+ * all the same, and simply runs on to the next page.
+ */
+const LONGEST_KEPT_WITH_HEADINGS = 1000;
+
 function itemTable(body: unknown[][], sectionLabel?: string): unknown {
+  const firstDescription = (body[1]?.[1] as { text?: unknown } | undefined)?.text;
+  const keepFirstRow = typeof firstDescription !== 'string' || firstDescription.length <= LONGEST_KEPT_WITH_HEADINGS;
   return {
     table: {
       headerRows: sectionLabel ? 2 : 1,
@@ -39,7 +52,7 @@ function itemTable(body: unknown[][], sectionLabel?: string): unknown {
         ? [[{ text: sectionLabel, style: 'sectionHead', colSpan: 3, margin: [0, 12, 0, 4] }, '', ''], ...body]
         : body,
       // Repeating section titles and column labels stay with the first expense.
-      ...(sectionLabel ? { keepWithHeaderRows: 1 } : {}),
+      ...(sectionLabel && keepFirstRow ? { keepWithHeaderRows: 1 } : {}),
     },
     layout: 'lightHorizontalLines',
   };

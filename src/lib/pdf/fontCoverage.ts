@@ -161,20 +161,6 @@ export function mainFontCovers(text: string): boolean {
   return true;
 }
 
-/**
- * Whether a character is a symbol set in one of the extra fonts: an arrow, a
- * tick, a ticked box, a star. Unlike the Chinese, Japanese and Korean
- * characters and the picture emoji, which a line may always be broken
- * between, pdfmake keeps such a symbol on the line with whatever it touches
- * (see `withRoomToBreak` in ./fallbackFonts).
- */
-export function isSymbolInExtraFont(character: string): boolean {
-  return (character.codePointAt(0) ?? 0) < CJK_FROM && fontOf(character).font !== 'Roboto';
-}
-
-/** Where the Chinese, Japanese and Korean blocks begin (CJK Radicals Supplement); emoji pictures come later still. */
-const CJK_FROM = 0x2e80;
-
 /** A stretch of text in one font. `font` is left out for the main font. */
 export interface FontRun {
   text: string;

@@ -1,5 +1,6 @@
+import LineBreaker from 'linebreak';
 import { breakablePieces, wholeCharacters, withBreakableText, withPrintedText } from './breakableText';
-import { FALLBACK_FONT_FILES, fontRuns, isSymbolInExtraFont, mainFontCovers, type FallbackFont } from './fontCoverage';
+import { FALLBACK_FONT_FILES, fontRuns, mainFontCovers, type FallbackFont } from './fontCoverage';
 
 /**
  * Text the PDFs' main font cannot draw: a client's name in Chinese, a
@@ -30,17 +31,7 @@ export function printable<Doc>(doc: Doc, mainFontOnly = false): { doc: Doc; font
   const copy = withPrintedText(doc, (text) => {
     // The usual case: nothing but the main font, exactly as before there were others.
     if (mainFontCovers(text)) return breakablePieces(text);
-    const pieces: unknown[] = [];
-    let from = 0;
-    for (const run of text.matchAll(UNSPACED)) {
-      const spaced = withRoomToBreak(run[0]);
-      if (!spaced) continue;
-      if (run.index > from) pieces.push(...inFonts(text.slice(from, run.index)));
-      for (const part of spaced) pieces.push(...(part === BREAK_HERE ? [BREAK_HERE] : inFonts(part)));
-      from = run.index + run[0].length;
-    }
-    if (from === 0) return inFonts(text);
-    return from < text.length ? [...pieces, ...inFonts(text.slice(from))] : pieces;
+    return withRoomToBreak(text).flatMap((part) => (part === BREAK_HERE ? [BREAK_HERE] : inFonts(part)));
   });
   // A header or footer written as a function is only made when its page is: make one now, to
   // learn which fonts it needs before the PDF is started.
@@ -52,42 +43,56 @@ export function printable<Doc>(doc: Doc, mainFontOnly = false): { doc: Doc; font
   return { doc: copy, fonts: [...fonts] };
 }
 
-/** A stretch of text with no white space in it. */
-const UNSPACED = /\S+/gu;
-/** Up to this many characters, such a stretch is left to pdfmake: it is no wider than the narrowest column. */
-const SHORT_STRETCH = 6;
+/** The most characters of the extra fonts that may stand together with no place to break a line. */
+const MOST_TOGETHER = 3;
 /** A place where a line may be broken, taking no room: a zero-width space, which the main font has. */
 const BREAK_HERE = '\u200b';
 
 /**
- * A long stretch of text with symbols from the extra fonts in it (ticked
- * boxes, arrows, stars), as parts with a `BREAK_HERE` on each side of every
- * such symbol. Undefined for any other stretch, which needs no help.
+ * Text holding characters of the extra fonts, as parts with a `BREAK_HERE`
+ * wherever one is needed; `[text]` where none is.
  *
- * pdfmake never breaks a line between two symbols, or between a symbol and a
- * letter: a run of them is one word to it, and a column is made wide enough
- * for its longest word. These symbols are twice the width of a letter, so ten
+ * pdfmake breaks a line only where the Unicode rules allow (it uses the same
+ * `linebreak` library as this does). They allow it between any two Chinese
+ * characters or picture emoji, but not between two symbols (ticked boxes,
+ * arrows, stars, letters in boxes), nor before a closing mark: a run of
+ * those is one word to pdfmake, and a column is made wide enough for its
+ * longest word. These characters are twice the width of a letter, so ten
  * ticked boxes were enough to push the columns after them off the sheet; and
- * symbols from two fonts, turn about, ran straight on past the end of the line.
+ * where two fonts took turns inside such a word the line ran straight on past
+ * its end, or was cut in the middle of a character.
  *
- * (The zero-width space is the one thing added to any text. Preview copies it
- * out as a space, which is why the long runs in ./breakableText do without it;
- * between the symbols of such a stretch it does no harm.)
+ * So wherever more than a few characters of the extra fonts stand together
+ * with no place to break (with or without letters between them), a place is
+ * added on each side of every one of them.
+ *
+ * (The zero-width space is the one thing ever added to any text. Preview
+ * copies it out as a space, which is why the long runs in ./breakableText do
+ * without it; between the symbols of such a run it does no harm.)
  */
-function withRoomToBreak(stretch: string): string[] | undefined {
-  const characters = wholeCharacters(stretch);
-  if (characters.length <= SHORT_STRETCH || !characters.some(isSymbolInExtraFont)) return undefined;
-  // The symbols each on their own, the letters between them together...
-  const parts: string[] = [];
-  let lastWasSymbol = true;
-  for (const character of characters) {
-    const symbol = isSymbolInExtraFont(character);
-    if (symbol || lastWasSymbol) parts.push(character);
-    else parts[parts.length - 1] += character;
-    lastWasSymbol = symbol;
+export function withRoomToBreak(text: string): string[] {
+  const parts: string[] = [''];
+  const breaker = new LineBreaker(text);
+  let from = 0;
+  for (let next = breaker.nextBreak(); next; next = breaker.nextBreak()) {
+    const word = text.slice(from, next.position);
+    from = next.position;
+    const characters = mainFontCovers(word) ? [] : wholeCharacters(word);
+    if (characters.filter((character) => !mainFontCovers(character)).length <= MOST_TOGETHER) {
+      parts[parts.length - 1] += word;
+      continue;
+    }
+    // The characters of the extra fonts each on their own, the letters between them together.
+    let lastWasExtra = false;
+    characters.forEach((character, index) => {
+      const extra = !mainFontCovers(character);
+      // (White space is a place to break already.)
+      if (index > 0 && (extra || lastWasExtra) && character.trim() !== '') parts.push(BREAK_HERE, character);
+      else parts[parts.length - 1] += character;
+      lastWasExtra = extra;
+    });
   }
-  // ...and a place to break between every two.
-  return parts.flatMap((part, index) => (index === 0 ? [part] : [BREAK_HERE, part]));
+  return parts;
 }
 
 /** The part of pdfmake this module uses. */
