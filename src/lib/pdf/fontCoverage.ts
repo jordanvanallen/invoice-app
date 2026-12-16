@@ -128,7 +128,9 @@ function fontOf(character: string): { font: PdfFont; whole: boolean } {
   if (codePoints.length === 0) return { font: 'Roboto', whole: true };
   const tried = fonts();
   for (const { font, ranges } of tried) {
-    if (codePoints.every((codePoint) => within(ranges, codePoint))) return { font, whole: true };
+    if (!codePoints.every((codePoint) => within(ranges, codePoint))) continue;
+    // The emoji font has no colour: a hand with a skin tone is drawn as the plain hand, tone left out.
+    return { font, whole: font !== 'PdfEmoji' || !codePoints.some((codePoint) => codePoint >= 0x1f3fb && codePoint <= 0x1f3ff) };
   }
   for (const { font, ranges } of tried) {
     if (within(ranges, codePoints[0])) return { font, whole: false };
@@ -140,9 +142,10 @@ function fontOf(character: string): { font: PdfFont; whole: boolean } {
 const PLAIN = /^[\x20-\x7e\s]*$/;
 
 /**
- * Whether every character of `text` will show in a PDF. False for Arabic,
- * Hebrew, Thai, the Indian scripts and so on, and for the rarer symbols none
- * of the fonts hold: those come out as empty boxes.
+ * Whether every character of `text` will show in a PDF as it was typed.
+ * False for Arabic, Hebrew, Thai, the Indian scripts and so on, and for the
+ * rarer symbols none of the fonts hold: those come out as empty boxes. False
+ * too for an emoji with a skin tone, which is drawn without it.
  */
 export function pdfFontCovers(text: string): boolean {
   if (PLAIN.test(text)) return true;
@@ -157,6 +160,20 @@ export function mainFontCovers(text: string): boolean {
   }
   return true;
 }
+
+/**
+ * Whether a character is a symbol set in one of the extra fonts: an arrow, a
+ * tick, a ticked box, a star. Unlike the Chinese, Japanese and Korean
+ * characters and the picture emoji, which a line may always be broken
+ * between, pdfmake keeps such a symbol on the line with whatever it touches
+ * (see `withRoomToBreak` in ./fallbackFonts).
+ */
+export function isSymbolInExtraFont(character: string): boolean {
+  return (character.codePointAt(0) ?? 0) < CJK_FROM && fontOf(character).font !== 'Roboto';
+}
+
+/** Where the Chinese, Japanese and Korean blocks begin (CJK Radicals Supplement); emoji pictures come later still. */
+const CJK_FROM = 0x2e80;
 
 /** A stretch of text in one font. `font` is left out for the main font. */
 export interface FontRun {

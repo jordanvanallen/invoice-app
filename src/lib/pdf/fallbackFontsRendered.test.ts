@@ -40,6 +40,19 @@ function pdfText(bytes: Uint8Array): string {
   }
 }
 
+/** How far right anything is printed, in points from the left edge of the sheet (612 wide, 40 of margin). */
+function rightmostInk(bytes: Uint8Array): number {
+  const dir = mkdtempSync(join(tmpdir(), 'invoice-font-pdf-'));
+  try {
+    const file = join(dir, 'report.pdf');
+    writeFileSync(file, bytes);
+    const words = execFileSync('pdftotext', ['-bbox', file, '-'], { encoding: 'utf8' });
+    return Math.max(...[...words.matchAll(/xMax="([\d.]+)"/g)].map((match) => Number(match[1])));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** The fonts a PDF carries, by the names written in it. */
 function fontsIn(bytes: Uint8Array): string[] {
   const source = new TextDecoder('latin1').decode(bytes);
@@ -135,6 +148,33 @@ describe.skipIf(!pdftotextAvailable())('that text in the finished PDF', () => {
     const pages = pdfText(await mileagePdfBytes(mileage)).split('\f').filter((page) => page.trim() !== '');
     expect(pages.length).toBeGreaterThan(1);
     for (const page of pages) expect(page).toMatch(/Mileage report #3-2026 · トヨタ カローラ · ABC 123/);
+  });
+
+  test.each([
+    ['a run of ticked boxes', '☑'.repeat(10), '☑'],
+    ['a long run of ticked boxes', '☑'.repeat(60), '☑'],
+    ['symbols from two fonts, turn about', '☑★'.repeat(12), '★'],
+    ['letters and symbols, turn about', 'a☑b★'.repeat(8), '☑'],
+    ['arrows between place names', 'Toronto→Ottawa→Montréal→Québec→Halifax→Moncton', '→'],
+    ['symbols run into Chinese', `${'✓'.repeat(9)}北京汽车检测有限公司${'★'.repeat(9)}`, '✓'],
+  ])('%s with no spaces stays inside its column, and the columns after it stay on the sheet', async (_label, purpose, counted) => {
+    // pdfmake never breaks a line between two symbols, so a run of them was one unbreakable word:
+    // wide enough, in these fonts, to push a mileage report's odometer readings off the sheet.
+    const { mileagePdfBytes } = await import('./generate');
+    const mileage: MileageSnapshot = {
+      reportNumber: '3-2026', seq: 3, year: 2026, reportDate: '2026-07-31',
+      periodStart: '2026-07-01', periodEnd: '2026-07-31', vehicle: 'Ford F-150 · ABC 123',
+      inspectorName: 'Jane Tester', inspectorAddress: '123 Test Street', inspectorNumber: '00000', logoDataUrl: '',
+      trips: [{ position: 0, date: '2026-07-02', from: purpose, to: purpose, purpose, startOdometerKm: 100111, endOdometerKm: 100153, distanceKm: 42 }],
+      totalKm: 42,
+    };
+    const bytes = await mileagePdfBytes(mileage);
+    expect(rightmostInk(bytes)).toBeLessThanOrEqual(572.5);
+    const text = pdfText(bytes);
+    expect(text).toMatch(/100,?111/);
+    expect(text).toMatch(/100,?153/);
+    // Every character is there, three times over (from, to, purpose).
+    expect(text.split(counted).length - 1).toBe(3 * (purpose.split(counted).length - 1));
   });
 
   test.each([

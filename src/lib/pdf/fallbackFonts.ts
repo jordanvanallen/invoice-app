@@ -1,5 +1,5 @@
-import { breakablePieces, withBreakableText, withPrintedText } from './breakableText';
-import { FALLBACK_FONT_FILES, fontRuns, type FallbackFont } from './fontCoverage';
+import { breakablePieces, wholeCharacters, withBreakableText, withPrintedText } from './breakableText';
+import { FALLBACK_FONT_FILES, fontRuns, isSymbolInExtraFont, mainFontCovers, type FallbackFont } from './fontCoverage';
 
 /**
  * Text the PDFs' main font cannot draw: a client's name in Chinese, a
@@ -21,11 +21,27 @@ import { FALLBACK_FONT_FILES, fontRuns, type FallbackFont } from './fontCoverage
 export function printable<Doc>(doc: Doc, mainFontOnly = false): { doc: Doc; fonts: FallbackFont[] } {
   if (mainFontOnly) return { doc: withBreakableText(doc), fonts: [] };
   const fonts = new Set<FallbackFont>();
-  const copy = withPrintedText(doc, (text) => breakablePieces(text).flatMap((piece) => fontRuns(piece).map((run) => {
+  /** Text as pieces that can wrap, each stretch in its font. */
+  const inFonts = (text: string): unknown[] => breakablePieces(text).flatMap((piece) => fontRuns(piece).map((run) => {
     if (run.font === undefined) return run.text;
     fonts.add(run.font);
     return { text: run.text, font: run.font };
-  })));
+  }));
+  const copy = withPrintedText(doc, (text) => {
+    // The usual case: nothing but the main font, exactly as before there were others.
+    if (mainFontCovers(text)) return breakablePieces(text);
+    const pieces: unknown[] = [];
+    let from = 0;
+    for (const run of text.matchAll(UNSPACED)) {
+      const spaced = withRoomToBreak(run[0]);
+      if (!spaced) continue;
+      if (run.index > from) pieces.push(...inFonts(text.slice(from, run.index)));
+      for (const part of spaced) pieces.push(...(part === BREAK_HERE ? [BREAK_HERE] : inFonts(part)));
+      from = run.index + run[0].length;
+    }
+    if (from === 0) return inFonts(text);
+    return from < text.length ? [...pieces, ...inFonts(text.slice(from))] : pieces;
+  });
   // A header or footer written as a function is only made when its page is: make one now, to
   // learn which fonts it needs before the PDF is started.
   for (const key of ['header', 'footer'] as const) {
@@ -34,6 +50,44 @@ export function printable<Doc>(doc: Doc, mainFontOnly = false): { doc: Doc; font
     try { build(1, 1, { width: 612, height: 792 }); } catch { /* it will say so again when pdfmake calls it */ }
   }
   return { doc: copy, fonts: [...fonts] };
+}
+
+/** A stretch of text with no white space in it. */
+const UNSPACED = /\S+/gu;
+/** Up to this many characters, such a stretch is left to pdfmake: it is no wider than the narrowest column. */
+const SHORT_STRETCH = 6;
+/** A place where a line may be broken, taking no room: a zero-width space, which the main font has. */
+const BREAK_HERE = '\u200b';
+
+/**
+ * A long stretch of text with symbols from the extra fonts in it (ticked
+ * boxes, arrows, stars), as parts with a `BREAK_HERE` on each side of every
+ * such symbol. Undefined for any other stretch, which needs no help.
+ *
+ * pdfmake never breaks a line between two symbols, or between a symbol and a
+ * letter: a run of them is one word to it, and a column is made wide enough
+ * for its longest word. These symbols are twice the width of a letter, so ten
+ * ticked boxes were enough to push the columns after them off the sheet; and
+ * symbols from two fonts, turn about, ran straight on past the end of the line.
+ *
+ * (The zero-width space is the one thing added to any text. Preview copies it
+ * out as a space, which is why the long runs in ./breakableText do without it;
+ * between the symbols of such a stretch it does no harm.)
+ */
+function withRoomToBreak(stretch: string): string[] | undefined {
+  const characters = wholeCharacters(stretch);
+  if (characters.length <= SHORT_STRETCH || !characters.some(isSymbolInExtraFont)) return undefined;
+  // The symbols each on their own, the letters between them together...
+  const parts: string[] = [];
+  let lastWasSymbol = true;
+  for (const character of characters) {
+    const symbol = isSymbolInExtraFont(character);
+    if (symbol || lastWasSymbol) parts.push(character);
+    else parts[parts.length - 1] += character;
+    lastWasSymbol = symbol;
+  }
+  // ...and a place to break between every two.
+  return parts.flatMap((part, index) => (index === 0 ? [part] : [BREAK_HERE, part]));
 }
 
 /** The part of pdfmake this module uses. */

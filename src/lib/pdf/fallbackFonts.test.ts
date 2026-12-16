@@ -64,6 +64,31 @@ describe('a document made ready for the PDF', () => {
     });
   });
 
+  test('a long stretch with symbols in it gets a place to break on each side of every symbol', () => {
+    const pieces = (text: string) => (printable({ content: [{ text }] }).doc as unknown as { content: Array<{ text: unknown }> }).content[0].text;
+    const tick = { text: '☑', font: 'PdfEmoji' };
+    const star = { text: '★', font: 'PdfCjk' };
+    const gap = '\u200b';
+    expect(pieces('☑☑☑☑☑☑☑')).toEqual([tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick]);
+    expect(pieces('ab☑cd★★ef')).toEqual(['ab', gap, tick, gap, 'cd', gap, star, gap, star, gap, 'ef']);
+    // Only that stretch: the words around it are as they were.
+    expect(pieces('Paid ☑☑☑☑☑☑☑ in full')).toEqual(['Paid ', tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick, gap, tick, ' in full']);
+    // With Chinese in it, which needs no help: that part stays whole.
+    expect(pieces('✓✓✓北京汽车✓✓')).toEqual([
+      { text: '✓', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' }, gap,
+      { text: '北京汽车', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' }, gap, { text: '✓', font: 'PdfCjk' },
+    ]);
+  });
+
+  test('a short stretch, or one with no such symbol, has nothing added to it', () => {
+    const pieces = (text: string) => (printable({ content: [{ text }] }).doc as unknown as { content: Array<{ text: unknown }> }).content[0].text;
+    expect(pieces('Tyres✓')).toEqual(['Tyres', { text: '✓', font: 'PdfCjk' }]);
+    expect(pieces('東京→大阪')).toEqual([{ text: '東京→大阪', font: 'PdfCjk' }]);
+    expect(pieces('北京汽车检测有限公司')).toEqual([{ text: '北京汽车检测有限公司', font: 'PdfCjk' }]);
+    expect(pieces('👍👍👍👍👍👍👍👍')).toEqual([{ text: '👍👍👍👍👍👍👍👍', font: 'PdfEmoji' }]);
+    expect(JSON.stringify(printable({ content: [{ text: `REF${'A1B2'.repeat(20)}` }] }).doc)).not.toContain('\u200b');
+  });
+
   test('in the main font only, nothing names another font', () => {
     const ready = printable({ content: [{ text: '北京 👍' }] }, true);
     expect(ready).toEqual({ doc: { content: [{ text: '北京 👍' }] }, fonts: [] });
