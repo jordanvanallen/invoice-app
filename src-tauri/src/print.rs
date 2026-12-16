@@ -179,54 +179,6 @@ fn run_and_check(command: &mut Command) -> Result<(), String> {
     })
 }
 
-/// Asks macOS which application opens a file, and answers with that
-/// application's path. Run by `osascript`, it uses AppKit directly: it sends
-/// no Apple Events, so the person is never asked to let this app control another.
-const VIEWER_OF: &str = "function run(argv) { ObjC.import('AppKit'); \
-    var app = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.fileURLWithPath(argv[0])); \
-    return app.isNil() ? '' : ObjC.unwrap(app.path); }";
-
-/// How long after the PDF was handed to Preview it is handed over again.
-const SHOWN_AGAIN_AFTER: Duration = Duration::from_millis(700);
-
-/// Whether the application at this path (as `VIEWER_OF` answers) is Preview.
-fn is_preview(application: &str) -> bool {
-    Path::new(application.trim()).file_name() == Some(std::ffi::OsStr::new("Preview.app"))
-}
-
-/// Whether Preview is what opens this file. False when that cannot be found out.
-fn opens_in_preview(path: &Path) -> bool {
-    Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", VIEWER_OF])
-        .arg(path)
-        .stdin(Stdio::null())
-        .output()
-        .is_ok_and(|output| {
-            output.status.success() && is_preview(&String::from_utf8_lossy(&output.stdout))
-        })
-}
-
-/// Make sure the report just opened is the one in front in Preview.
-///
-/// With several documents already open, Preview sometimes opens a new one
-/// behind the window it had selected. Command-P there, as the app has just
-/// told the person to do, would print the wrong report. Asked to open a
-/// document it already has open, Preview brings that document's window
-/// forward, so the PDF is handed to it a second time a moment later.
-///
-/// Only for Preview: another viewer (a browser, say) might open the same PDF
-/// twice. Done in the background: the report is already open, and whether
-/// this second step works changes nothing about that.
-fn show_again_in_preview(path: PathBuf) {
-    std::thread::spawn(move || {
-        if !opens_in_preview(&path) {
-            return;
-        }
-        std::thread::sleep(SHOWN_AGAIN_AFTER);
-        let _ = run_and_check(Command::new("/usr/bin/open").arg(&path));
-    });
-}
-
 /// Open the PDF in the default PDF viewer.
 ///
 /// On a Mac this runs `open` itself and reads its result: `open` reports when
@@ -234,9 +186,7 @@ fn show_again_in_preview(path: PathBuf) {
 /// hear, and the caller must know in order to print another way instead.
 fn open_in_viewer(app: &AppHandle, path: &Path) -> Result<(), String> {
     if cfg!(target_os = "macos") {
-        run_and_check(Command::new("/usr/bin/open").arg(path))?;
-        show_again_in_preview(path.to_path_buf());
-        return Ok(());
+        return run_and_check(Command::new("/usr/bin/open").arg(path));
     }
     app.opener()
         .open_path(path.to_string_lossy().into_owned(), None::<String>)
@@ -470,23 +420,6 @@ mod tests {
             run_and_check(Command::new("sh").args(["-c", "echo no application >&2; exit 1"]));
         assert_eq!(said.unwrap_err(), "no application");
         assert!(run_and_check(&mut Command::new("/no/such/program")).is_err());
-    }
-
-    #[test]
-    fn only_preview_is_handed_the_pdf_a_second_time() {
-        assert!(is_preview("/System/Applications/Preview.app\n"));
-        assert!(is_preview("/Applications/Preview.app"));
-        for other in [
-            "",
-            "\n",
-            "/Applications/Google Chrome.app",
-            "/Applications/Adobe Acrobat Reader.app",
-            "/Applications/Preview.app/Contents/MacOS/Preview",
-            "/Applications/PDF Preview.app.bak",
-            "Preview",
-        ] {
-            assert!(!is_preview(other), "{other}");
-        }
     }
 
     #[test]
