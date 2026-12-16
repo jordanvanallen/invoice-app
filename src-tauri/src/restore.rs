@@ -57,9 +57,11 @@ const SIDES: [&str; 3] = ["-wal", "-shm", "-journal"];
 /// Where side files go when their main file has vanished: they may hold the
 /// newest records, and are of use again if the main file is ever found.
 const ORPHANED: &str = "invoice-orphaned.db";
-/// There from the moment a restore is confirmed until the app has told the
-/// person about it. If the app stops in between, the next start still says
-/// that the data was replaced: that is never left unsaid.
+/// There from the moment a restore is confirmed (the state file is renamed to
+/// this) until the app has told the person about it. If the app stops in
+/// between, the next start still says that the data was replaced: that is
+/// never left unsaid. A restore that is rejected never has one, and leaves
+/// alone the one an earlier restore may still have.
 const UNANNOUNCED: &str = "restore-unannounced";
 /// A staged backup that was not applied because it had waited too long (see
 /// `STAGED_FOR_AT_MOST`). A later one is kept as `restore-not-applied-2.db`,
@@ -415,8 +417,6 @@ fn finish_rollback(files: &impl Files, dir: &Path, had_previous: bool) -> Result
         .remove(&dir.join(STATE))
         .map_err(|error| failed("Could not finish putting your previous data back", error))?;
     let _ = files.remove(&dir.join(ROLLBACK_READY));
-    // A confirmation that stopped part-way may have left this; the restore it speaks of is undone.
-    let _ = files.remove(&dir.join(UNANNOUNCED));
     Ok(())
 }
 
@@ -510,8 +510,11 @@ async fn begin_reporting(
     // A staged file beside a state that says "unconfirmed": is it the backup
     // that state was written for? If it is, that swap never happened (the swap
     // is the renaming of this very file), and the live file is still the old
-    // books. If it is some other file, or the state does not say (0.5.0 and
-    // 0.5.1 did not record it), the live file may be a backup that WAS swapped
+    // books: the swap is taken up again, or given up if it has waited too long.
+    // A state written by 0.5.0 or 0.5.1 does not say which file it was for;
+    // there the staged file can only be that one, since those versions had no
+    // way to stage another while a restore was unconfirmed.
+    // If it is some other file, the live file may be a backup that WAS swapped
     // in and never confirmed, with the previous books in the kept copy. That
     // restore is settled first, as if nothing were staged: the kept copy must
     // not be written over, nor the state cleared, on account of another file.
@@ -524,8 +527,10 @@ async fn begin_reporting(
             ..
         })
     );
-    let never_swapped =
-        written_for.is_some() && written_for == staged_file.map(|stamp| stamp.mark());
+    let never_swapped = match written_for {
+        Some(mark) => Some(mark) == staged_file.map(|stamp| stamp.mark()),
+        None => true,
+    };
     if unconfirmed && staged && !never_swapped {
         let name = free_not_applied_name(files, dir)?;
         files
@@ -722,13 +727,20 @@ async fn begin_reporting(
 
 /// The restored database opened, upgraded and passed its checks.
 fn confirm(files: &impl Files, dir: &Path) -> Result<(), String> {
-    // Before anything else, so that it is there whenever the restore is final.
-    // (If it cannot be written the restore still stands; the app says so now.)
-    let _ = files.write(&dir.join(UNANNOUNCED), "restored");
-    // The state file first: from here on nothing can undo the restore.
-    files
-        .remove(&dir.join(STATE))
+    let state = dir.join(STATE);
+    let waiting = files
+        .exists(&state)
         .map_err(|error| failed("Could not record that the restore is complete", error))?;
+    // Not there: an earlier call already confirmed this restore.
+    if waiting {
+        // One step: the state file becomes the note that the restore has yet
+        // to be announced. From here on nothing can undo the restore, and
+        // there is no moment at which it is final but not noted, nor noted
+        // but not final.
+        files
+            .rename(&state, &dir.join(UNANNOUNCED))
+            .map_err(|error| failed("Could not record that the restore is complete", error))?;
+    }
     // Cleared at a later launch if not now.
     let _ = files.remove(&dir.join(ASIDE));
     let _ = files.remove(&dir.join(ROLLBACK_READY));
@@ -1564,7 +1576,8 @@ mod tests {
     #[sqlx::test]
     async fn a_backup_staged_long_ago_never_replaces_books_that_survive_only_in_the_kept_copy() {
         // No state; a state written for this very staged file (its swap was cut
-        // short); a state that does not say which file it was written for.
+        // short); a state from 0.5.0 or 0.5.1, which does not say which file it
+        // was written for and can only have been for this one.
         for state in ["none", "for this file", "does not say"] {
             let folder = Folder::new("stale-kept-copy");
             // The live file has gone; the copy an earlier restore set aside is all there is.
@@ -1585,17 +1598,11 @@ mod tests {
 
             let first = begin(&QUICK, &folder.0, 1).await;
 
-            if state == "does not say" {
-                // Settled as the restore it may be: the kept copy is put back,
-                // and the staged file set aside at once.
-                assert_eq!(first, Ok(Outcome::RolledBack), "{state}");
-            } else {
-                assert_eq!(
-                    first,
-                    Ok(Outcome::Recovered(Some(FIRST_NOT_APPLIED.to_string()))),
-                    "{state}"
-                );
-            }
+            assert_eq!(
+                first,
+                Ok(Outcome::Recovered(Some(FIRST_NOT_APPLIED.to_string()))),
+                "{state}"
+            );
 
             assert_eq!(folder.names(), [LIVE, FIRST_NOT_APPLIED], "{state}");
             assert_eq!(
@@ -1614,21 +1621,12 @@ mod tests {
     async fn another_staged_file_never_costs_an_unconfirmed_restore_its_way_back() {
         // Books A; backup B swapped in and not yet confirmed; then a third file, C, turns up
         // staged (a second copy of the app, or an older version of it, put it there).
-        for (age, marked) in [
-            (Duration::ZERO, true),
-            (LONG_AGO, true),
-            (Duration::ZERO, false),
-            (LONG_AGO, false),
-        ] {
-            let case = format!("C staged {age:?} ago, state names its file: {marked}");
+        for age in [Duration::ZERO, LONG_AGO] {
+            let case = format!("C staged {age:?} ago");
             let folder = Folder::new("third-file");
             let old = old_database(&folder, Left::Clean).await;
             stage(&folder).await;
             assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
-            if !marked {
-                // As 0.5.0 and 0.5.1 wrote it.
-                fs::write(folder.path(STATE), "unconfirmed previous").expect("state");
-            }
             database(&folder.path(PENDING), &["a third file"]).await;
             written(&folder.path(PENDING), age);
 
@@ -1669,6 +1667,86 @@ mod tests {
             );
             assert_eq!(notes_in(&folder.path(LIVE)).await, old, "{case}");
         }
+    }
+
+    #[sqlx::test]
+    async fn a_swap_that_an_older_version_cut_short_is_taken_up_again_or_given_up() {
+        // 0.5.0 and 0.5.1 wrote the state without saying which file it was for, and
+        // could stop between writing it and the swap. Found by this version:
+        for (state, books, later) in [
+            ("unconfirmed previous", true, Duration::ZERO),
+            ("unconfirmed previous", true, LONG_AGO),
+            ("unconfirmed fresh", false, Duration::ZERO),
+            ("unconfirmed fresh", false, LONG_AGO),
+        ] {
+            let case = format!("{state}, found {later:?} later");
+            let folder = Folder::new("older-cut-short");
+            let old = match books {
+                true => {
+                    let old = old_database(&folder, Left::Clean).await;
+                    fs::copy(folder.path(LIVE), folder.path(ASIDE)).expect("kept copy");
+                    old
+                }
+                false => Vec::new(),
+            };
+            stage(&folder).await;
+            fs::write(folder.path(STATE), state).expect("state");
+
+            let outcome = begin(&Later(later), &folder.0, 1).await;
+
+            if books && later > STAGED_FOR_AT_MOST {
+                // Too long ago to replace the books that are there: they stay, and
+                // nothing says a restore happened.
+                assert_eq!(outcome, expired_as(FIRST_NOT_APPLIED), "{case}");
+                assert_eq!(notes_in(&folder.path(LIVE)).await, old, "{case}");
+                assert!(!folder.path(STATE).exists(), "{case}");
+                assert!(!folder.path(UNANNOUNCED).exists(), "{case}");
+            } else {
+                // Recent, or the only data there is: the restore that was asked for is made.
+                assert_eq!(outcome, Ok(Outcome::Applied), "{case}");
+                assert_eq!(notes_in(&folder.path(LIVE)).await, NEW, "{case}");
+                confirm(&QUICK, &folder.0).expect("confirm");
+                assert!(folder.path(UNANNOUNCED).exists(), "{case}");
+            }
+        }
+    }
+
+    #[sqlx::test]
+    async fn confirming_is_one_step_and_can_be_asked_for_twice() {
+        let folder = Folder::new("confirm-once");
+        old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+
+        // Stopped at the step itself: not confirmed, and nothing to announce.
+        assert!(confirm(&StopsAt::new(2), &folder.0).is_err());
+        assert!(folder.path(STATE).exists());
+        assert!(!folder.path(UNANNOUNCED).exists());
+
+        confirm(&QUICK, &folder.0).expect("confirm");
+        assert!(!folder.path(STATE).exists());
+        assert!(folder.path(UNANNOUNCED).exists());
+        // A second call (the page was reloaded) changes nothing.
+        confirm(&QUICK, &folder.0).expect("confirm again");
+        assert!(folder.path(UNANNOUNCED).exists());
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+    }
+
+    #[sqlx::test]
+    async fn rejecting_a_later_restore_leaves_an_earlier_one_still_to_be_announced() {
+        let folder = Folder::new("earlier-unannounced");
+        old_database(&folder, Left::Clean).await;
+        stage(&folder).await;
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+        confirm(&QUICK, &folder.0).expect("confirm");
+
+        // Before the app has said so, another backup is staged, swapped in and rejected.
+        database(&folder.path(PENDING), &["a later backup"]).await;
+        assert_eq!(begin(&QUICK, &folder.0, 1).await, Ok(Outcome::Applied));
+        assert_eq!(reject(&QUICK, &folder.0), Ok(true));
+
+        assert_eq!(notes_in(&folder.path(LIVE)).await, NEW);
+        assert!(folder.path(UNANNOUNCED).exists());
     }
 
     #[sqlx::test]
@@ -1996,20 +2074,6 @@ mod tests {
             fs::remove_file(folder.path(LIVE)).expect("remove");
 
             let first = begin(&QUICK, &folder.0, 1).await;
-            if state == "does not say" {
-                // The staged file may not be the one that state was for: the kept
-                // copy is put back, and the staged file set aside, not applied later.
-                assert_eq!(first, Ok(Outcome::RolledBack), "{state}");
-                assert_eq!(folder.names(), [LIVE, FIRST_NOT_APPLIED], "{state}");
-                assert_eq!(notes_in(&folder.path(LIVE)).await, old, "{state}");
-                assert_eq!(
-                    begin(&QUICK, &folder.0, 1).await,
-                    Ok(Outcome::None),
-                    "{state}"
-                );
-                assert_eq!(notes_in(&folder.path(LIVE)).await, old, "{state}");
-                continue;
-            }
             assert_eq!(first, Ok(Outcome::Applied), "{state}");
 
             // The kept copy is still there, and rejecting the backup returns to it.
