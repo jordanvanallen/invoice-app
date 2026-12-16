@@ -48,6 +48,9 @@ pub unsafe fn show(ns_window: *mut c_void, path: &Path, job_title: &str) -> Resu
     settings.setBottomMargin(0.0);
     settings.setLeftMargin(0.0);
     settings.setRightMargin(0.0);
+    // Where a page is made smaller it sits in the middle of the paper, not in a corner.
+    settings.setHorizontallyCentered(true);
+    settings.setVerticallyCentered(true);
 
     let operation = document
         .printOperationForPrintInfo_scalingMode_autoRotate(
