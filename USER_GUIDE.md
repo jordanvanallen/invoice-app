@@ -131,6 +131,8 @@ Once locked, the invoice becomes a permanent record. You can always reprint it f
 
 > Where do PDFs go? By default your **Downloads** folder, filed in a folder for each year (for example `2026-invoices`). You can change this in **Settings → General → Where PDFs are saved**; the same folder holds your expense and mileage report PDFs. Choose an ordinary folder inside your home folder (Documents, Dropbox, OneDrive and so on).
 
+> PDFs show names and descriptions written in Chinese, Japanese or Korean, and emoji (in outline, without colour). Text in Arabic, Hebrew, Thai and the Indian scripts shows as empty boxes in a PDF, though it is correct on screen.
+
 ### Create an expense report
 
 1. Open **Expenses → New Expense Report**. The latest unfinished report opens automatically and autosaves as you work.
@@ -153,7 +155,7 @@ The app keeps one unfinished expense report at a time so work cannot get hidden.
 
 Open **Lists → Expense Types** to manage the types offered on expense rows. There is one list for **Vehicle expenses** and one for **General/Admin expenses**, and the app starts you off with common ones (Fuel, Tires, Insurance, Office supplies, Phone & internet, and so on).
 
-- **Add** a type with the box at the top of its section.
+- **Add** a type with the box at the top of its section. A name can be up to 60 characters.
 - **Rename** a type by clicking its name. Every expense that uses it follows the new name in summaries.
 - **Deactivate** a type to hide it from new rows without losing it.
 - **Delete** removes a type that no locked report uses. A type that is in use is deactivated instead.
@@ -221,7 +223,7 @@ Open **Reports → Year‑End Report** for one document to send to your accounta
 
 - **Summary only** gives a single page: invoices issued, income before tax, HST collected, total billed, expenses by section and type, and income less expenses.
 - **Full detail** adds a list of **every invoice**, **income by client**, **every expense** grouped by section and type (with its date, description, and report number), and the **kilometres** from your mileage reports. Tick or untick each part to include just what your accountant wants.
-- **Download PDF** saves it in a `year-end-reports` folder inside your PDF folder. **Print** (or **Command‑P** on a Mac, **Ctrl‑P** on Windows) prints the same report. On a Mac the button reads **Open PDF to print**: it opens the report as a PDF in Preview (or whichever app opens your PDFs), and you choose **File > Print** there (**Command‑P**) to pick a printer. It is the same document **Download PDF** saves, with numbered pages and the column headings repeated on every page of a long list. That copy is only for printing: it sits in a temporary folder and the app clears it away a day or more later, the next time you print. Use **Download PDF** for the one you file or send. If the PDF cannot be opened, or the report has text the PDF cannot show (a name in Chinese, say, or an emoji), the app opens its own print window instead.
+- **Download PDF** saves it in a `year-end-reports` folder inside your PDF folder. **Print** (or **Command‑P** on a Mac, **Ctrl‑P** on Windows) prints the same report. On a Mac the button reads **Open PDF to print**: it opens the report as a PDF in Preview (or whichever app opens your PDFs), and you choose **File > Print** there (**Command‑P**) to pick a printer. It is the same document **Download PDF** saves, with numbered pages and the column headings repeated on every page of a long list. That copy is only for printing: it sits in a temporary folder and the app clears it away a day or more later, the next time you print. Use **Download PDF** for the one you file or send. If the PDF cannot be opened, or the report has text the PDF cannot show (a name in Arabic or Hebrew, say), the app opens its own print window instead.
 
 The report counts finalized invoices by their invoice date and finalized expense and mileage reports by their report date. Cancelled invoices and reports are left out. If some invoice numbers before your first in‑app invoice are not recorded, the report says so and offers a button to add them as earlier invoices.
 
