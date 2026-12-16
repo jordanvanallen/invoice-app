@@ -26,6 +26,13 @@ export function printable<Doc>(doc: Doc, mainFontOnly = false): { doc: Doc; font
     fonts.add(run.font);
     return { text: run.text, font: run.font };
   })));
+  // A header or footer written as a function is only made when its page is: make one now, to
+  // learn which fonts it needs before the PDF is started.
+  for (const key of ['header', 'footer'] as const) {
+    const build = (copy as Record<string, unknown> | null)?.[key];
+    if (typeof build !== 'function') continue;
+    try { build(1, 1, { width: 612, height: 792 }); } catch { /* it will say so again when pdfmake calls it */ }
+  }
   return { doc: copy, fonts: [...fonts] };
 }
 

@@ -53,6 +53,17 @@ describe('a document made ready for the PDF', () => {
     expect(pieces[0]).toBe('REF');
   });
 
+  test('a footer made page by page gets the same treatment, and its fonts are known beforehand', () => {
+    const ready = printable({
+      content: [{ text: 'Trips' }],
+      footer: (page: number, pages: number) => ({ columns: [{ text: `トヨタ · ABC 123` }, { text: `Page ${page} of ${pages}` }] }),
+    }) as unknown as { doc: { footer(page: number, pages: number): unknown }; fonts: string[] };
+    expect(ready.fonts).toEqual(['PdfCjk']);
+    expect(ready.doc.footer(2, 5)).toEqual({
+      columns: [{ text: [{ text: 'トヨタ', font: 'PdfCjk' }, ' · ABC 123'] }, { text: 'Page 2 of 5' }],
+    });
+  });
+
   test('in the main font only, nothing names another font', () => {
     const ready = printable({ content: [{ text: '北京 👍' }] }, true);
     expect(ready).toEqual({ doc: { content: [{ text: '北京 👍' }] }, fonts: [] });

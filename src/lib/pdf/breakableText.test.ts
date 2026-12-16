@@ -68,20 +68,38 @@ describe('a document whose text can all wrap', () => {
 
   test('nothing that is not printed text is touched, and the original is not changed', () => {
     const footer = () => ({ text: 'Page 1 of 1' });
+    const layout = { hLineWidth: () => 1 };
     const original = {
       pageSize: 'LETTER',
       styles: { ['s'.repeat(30)]: { font: 'F'.repeat(30) } },
       footer,
-      content: [{ text: long, style: 's'.repeat(30), alignment: 'right', margin: [0, 2, 0, 12] }, { text: 'short' }],
+      content: [{ text: long, style: 's'.repeat(30), alignment: 'right', margin: [0, 2, 0, 12] }, { text: 'short' }, { table: { body: [['a']] }, layout }],
     };
     const doc = withBreakableText(original);
-    expect(doc.footer).toBe(footer);
+    expect(doc.footer()).toEqual({ text: 'Page 1 of 1' });
+    expect((doc.content[2] as { layout: typeof layout }).layout.hLineWidth).toBe(layout.hLineWidth);
     expect(doc.pageSize).toBe('LETTER');
     expect(doc.styles).toEqual(original.styles);
     expect(doc.content[0].style).toBe('s'.repeat(30));
     expect(doc.content[0].margin).toEqual([0, 2, 0, 12]);
     expect(doc.content[1]).toEqual({ text: 'short' });
     expect(original.content[0].text).toBe(long);
+  });
+});
+
+describe('a page footer or header written as a function', () => {
+  test('has its text made able to wrap each time it is made, page number and all', () => {
+    const reference = 'R'.repeat(40);
+    const doc = withBreakableText({
+      content: [],
+      footer: (page: number, pages: number) => ({ columns: [{ text: `Report ${reference}` }, { text: `Page ${page} of ${pages}` }] }),
+      header: () => reference,
+    });
+    const footer = doc.footer(2, 3) as { columns: Array<{ text: string | string[] }> };
+    expect(Array.isArray(footer.columns[0].text)).toBe(true);
+    expect((footer.columns[0].text as string[]).join('')).toBe(`Report ${reference}`);
+    expect(footer.columns[1].text).toBe('Page 2 of 3');
+    expect(printed(doc.header())).toBe(reference);
   });
 });
 

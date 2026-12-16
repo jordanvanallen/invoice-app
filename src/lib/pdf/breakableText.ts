@@ -64,7 +64,9 @@ const TEXT_KEYS = new Set(['text', 'content', 'stack', 'columns', 'body', 'ul', 
  * handed to `pieces` and replaced by what it returns: the pieces pdfmake is to
  * set one after another (strings, or text nodes with a style of their own).
  * Text returned as itself, in one piece, is left as the string it was.
- * Everything else (widths, styles, layout callbacks) is carried over as it is.
+ * A page header or footer written as a function (it is given the page
+ * number) is treated the same way each time pdfmake calls it. Everything
+ * else (widths, styles, layout callbacks) is carried over as it is.
  */
 export function withPrintedText<Doc>(doc: Doc, pieces: (text: string) => unknown[]): Doc {
   const inPieces = (text: string): string | unknown[] => {
@@ -82,6 +84,10 @@ export function withPrintedText<Doc>(doc: Doc, pieces: (text: string) => unknown
     return Object.fromEntries(
       Object.entries(node as Record<string, unknown>).map(([key, value]) => {
         if (key === 'text' && typeof value === 'string') return [key, inPieces(value)];
+        if ((key === 'header' || key === 'footer') && typeof value === 'function') {
+          const build = value as (...page: unknown[]) => unknown;
+          return [key, (...page: unknown[]) => copy(build(...page), true)];
+        }
         return [key, copy(value, TEXT_KEYS.has(key))];
       }),
     );

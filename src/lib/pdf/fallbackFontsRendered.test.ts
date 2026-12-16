@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { ReportDoc } from '../report/reportDoc';
 import type { ExpenseSnapshot } from '../expense/types';
+import type { MileageSnapshot } from '../mileage/types';
 
 /**
  * Chinese, Japanese, Korean and emoji in the finished PDFs. The app reads the
@@ -117,6 +118,23 @@ describe.skipIf(!pdftotextAvailable())('that text in the finished PDF', () => {
     expect(text).toContain('北京汽车检测有限公司');
     expect(text).toContain('東京 → 大阪 トヨタ 현대자동차');
     expect(text).toMatch(/7-2026\s+\$371\.23/);
+  });
+
+  test('is in the footer of every page as well, where a report prints its vehicle', async () => {
+    const { mileagePdfBytes } = await import('./generate');
+    const mileage: MileageSnapshot = {
+      reportNumber: '3-2026', seq: 3, year: 2026, reportDate: '2026-07-31',
+      periodStart: '2026-07-01', periodEnd: '2026-07-31', vehicle: 'トヨタ カローラ · ABC 123',
+      inspectorName: 'Jane Tester', inspectorAddress: '123 Test Street', inspectorNumber: '00000', logoDataUrl: '',
+      trips: Array.from({ length: 70 }, (_, index) => ({
+        position: index, date: '2026-07-02', from: 'Office', to: `Site ${index}`, purpose: 'Inspection run',
+        startOdometerKm: index * 100, endOdometerKm: index * 100 + 42, distanceKm: 42,
+      })),
+      totalKm: 70 * 42,
+    };
+    const pages = pdfText(await mileagePdfBytes(mileage)).split('\f').filter((page) => page.trim() !== '');
+    expect(pages.length).toBeGreaterThan(1);
+    for (const page of pages) expect(page).toMatch(/Mileage report #3-2026 · トヨタ カローラ · ABC 123/);
   });
 
   test.each([
