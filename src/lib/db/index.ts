@@ -80,9 +80,11 @@ function openAfterPendingRestore(): Promise<Db> {
     openRestored: () => openChecked(true),
     confirm: () => invoke<void>('confirm_restore'),
     reject: () => invoke<boolean>('reject_restore'),
-    // One result at a time: what an earlier start said no longer describes the books.
-    notify: (message) => { restoreDone.set(''); restoreNotice.set(message); },
+    // A restore that went through makes what an earlier start warned of out of date. A warning
+    // does not take away news of a restore that has not been read yet: it is shown after it.
+    notify: (message) => restoreNotice.set(message),
     restored: (message) => { restoreNotice.set(''); restoreDone.set(message); },
+    announced: () => invoke<void>('restore_announced'),
   });
 }
 

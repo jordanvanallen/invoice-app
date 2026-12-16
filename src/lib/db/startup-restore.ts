@@ -20,6 +20,8 @@ export interface StartupRestore {
   reason: string | null;
   /** The file, in the app's data folder, that a restore left unfinished long ago was set aside as. */
   keptAs?: string | null;
+  /** A restore was confirmed at an earlier start that stopped before it could say so. */
+  restoredEarlier?: boolean;
 }
 
 export interface StartupRestoreSteps<Database extends { close(): Promise<void> }> {
@@ -41,7 +43,11 @@ export interface StartupRestoreSteps<Database extends { close(): Promise<void> }
   notify(message: string): void;
   /** Tell the person, once the app is open, that their data is now what the backup held. */
   restored(message: string): void;
+  /** Record that `restored` has been said, so that a later start does not say it again. */
+  announced(): Promise<void>;
 }
+
+const RESTORED = 'Your backup has been restored. The app now shows the data from that backup.';
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -57,8 +63,21 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
       + 'Nothing has been deleted. Close the app and open it again.',
     );
   }
+  // Data is never replaced without a word. A restore is confirmed natively a moment before this
+  // code can say so: if the app stopped in that moment, it is said at this start instead.
+  // (First, so that anything else this start has to say is shown before it.)
+  if (restore.restoredEarlier) {
+    steps.restored(RESTORED);
+    await steps.announced().catch(() => {});
+  }
+  // A second staged file found beside a restore that still had to be settled: set aside, never applied.
+  const alsoSetAside = restore.keptAs && restore.outcome !== 'expired' && restore.outcome !== 'recovered'
+    ? ` (Another restore that was waiting was not applied. It is kept in the app's data folder as ${restore.keptAs}.)`
+    : '';
   if (restore.outcome === 'rolledBack') {
-    steps.notify('The backup could not be used, so nothing was restored. Your data is as it was.');
+    steps.notify(`The backup could not be used, so nothing was restored. Your data is as it was.${alsoSetAside}`);
+  } else if (restore.outcome === 'none' && alsoSetAside) {
+    steps.notify(`A restore that was waiting was not applied. Your data is as it was.${alsoSetAside}`);
   } else if (restore.outcome === 'abandoned') {
     steps.notify(
       `Nothing was restored, because your current data could not be set aside first (${restore.reason ?? 'unknown'}). `
@@ -70,19 +89,19 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
       'The app\'s data file was missing. The copy kept from before your last restore has been put back; '
       + 'anything entered since that restore is not in it. If you have a newer backup, restore it from Settings → Backups.'
       + (restore.keptAs
-        ? ` (A restore that was started some time ago and never finished was also found. It was not applied; it is kept in the app's data folder as ${restore.keptAs}.)`
+        ? ` (A restore that was started earlier and never finished was also found. It was not applied; it is kept in the app's data folder as ${restore.keptAs}.)`
         : ''),
     );
   }
   if (restore.outcome === 'missing') {
     steps.notify(
       'The app\'s data files were missing from its folder, so it has started with empty books. '
-      + 'Restore your most recent backup from Settings → Backups.',
+      + `Restore your most recent backup from Settings → Backups.${alsoSetAside}`,
     );
   }
   if (restore.outcome === 'expired') {
     steps.notify(
-      'A restore that was started some time ago and never finished was found. It has not been applied, '
+      'A restore that was started earlier and never finished was found. It has not been applied, '
       + 'because it would have replaced the data you have now with that older backup. Your data is as it was. '
       + 'To restore a backup, use Settings → Backups.'
       + (restore.keptAs ? ` (The unfinished one is kept in the app's data folder as ${restore.keptAs}.)` : ''),
@@ -105,7 +124,7 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
     }
     steps.notify(
       `The backup could not be used (${reasonOf(error)}), so nothing was restored. `
-      + (hadPrevious ? 'Your data is as it was.' : 'The app is as it was before.'),
+      + (hadPrevious ? 'Your data is as it was.' : 'The app is as it was before.') + alsoSetAside,
     );
     return steps.open();
   }
@@ -122,6 +141,7 @@ export async function openAfterStartupRestore<Database extends { close(): Promis
   }
   // Said every time, so that data is never replaced without a word: a restore is
   // asked for on purpose, but the restart that applies it can come later than expected.
-  steps.restored('Your backup has been restored. The app now shows the data from that backup.');
+  steps.restored(`${RESTORED}${alsoSetAside}`);
+  await steps.announced().catch(() => {});
   return db;
 }

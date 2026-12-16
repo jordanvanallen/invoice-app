@@ -35,6 +35,7 @@ pub fn run() {
             backup::list_dated_backups,
             restore::begin_restore_at_startup,
             restore::confirm_restore,
+            restore::restore_announced,
             restore::reject_restore,
             restore::cancel_staged_restore,
             print::open_pdf_for_printing

@@ -5,6 +5,7 @@ import { openAfterStartupRestore, type StartupRestore } from './startup-restore'
 function startup(options: {
   outcome?: StartupRestore['outcome'];
   keptAs?: string;
+  restoredEarlier?: boolean;
   beginFails?: boolean;
   /** Whether each successive open works. */
   opens?: boolean[];
@@ -21,7 +22,7 @@ function startup(options: {
     begin: async (): Promise<StartupRestore> => {
       calls.push('begin');
       if (options.beginFails) throw new Error('folder unreadable');
-      return { outcome: options.outcome ?? 'none', reason: options.outcome === 'abandoned' ? 'disk full' : null, keptAs: options.keptAs ?? null };
+      return { outcome: options.outcome ?? 'none', reason: options.outcome === 'abandoned' ? 'disk full' : null, keptAs: options.keptAs ?? null, restoredEarlier: options.restoredEarlier };
     },
     open: async () => {
       calls.push('open');
@@ -45,7 +46,8 @@ function startup(options: {
       return options.hadPrevious ?? true;
     },
     notify: (message: string) => { notices.push(message); },
-    restored: (message: string) => { done.push(message); },
+    restored: (message: string) => { done.push(message); calls.push('restored'); },
+    announced: async () => { calls.push('announced'); },
   };
   return { steps, calls, notices, done, openDatabases: () => openDatabases };
 }
@@ -67,7 +69,7 @@ describe('opening the database at startup', () => {
   test('a restore that opens is confirmed before the app is used', async () => {
     const app = startup({ outcome: 'applied' });
     await openAfterStartupRestore(app.steps);
-    expect(app.calls).toEqual(['begin', 'openRestored', 'confirm']);
+    expect(app.calls).toEqual(['begin', 'openRestored', 'confirm', 'restored', 'announced']);
     expect(app.notices).toEqual([]);
     expect(app.openDatabases()).toBe(1);
   });
@@ -83,6 +85,44 @@ describe('opening the database at startup', () => {
       await openAfterStartupRestore(other.steps).catch(() => {});
       expect(other.done).toEqual([]);
     }
+  });
+
+  test('a restore confirmed at a start that stopped before saying so is announced at the next', async () => {
+    const app = startup({ outcome: 'none', restoredEarlier: true });
+    await openAfterStartupRestore(app.steps);
+    expect(app.done).toEqual(['Your backup has been restored. The app now shows the data from that backup.']);
+    // Said, recorded as said, and only then is the data opened.
+    expect(app.calls).toEqual(['begin', 'restored', 'announced', 'open']);
+
+    // Together with whatever else that start found: both are said.
+    const both = startup({ outcome: 'expired', keptAs: 'restore-not-applied.db', restoredEarlier: true });
+    await openAfterStartupRestore(both.steps);
+    expect(both.done).toHaveLength(1);
+    expect(both.notices).toHaveLength(1);
+
+    // An ordinary start says nothing and records nothing.
+    const ordinary = startup({});
+    await openAfterStartupRestore(ordinary.steps);
+    expect(ordinary.calls).toEqual(['begin', 'open']);
+  });
+
+  test('a second staged file set aside while a restore was settled is named, whatever else happened', async () => {
+    const note = "(Another restore that was waiting was not applied. It is kept in the app's data folder as restore-not-applied.db.)";
+    const applied = startup({ outcome: 'applied', keptAs: 'restore-not-applied.db' });
+    await openAfterStartupRestore(applied.steps);
+    expect(applied.done).toEqual([`Your backup has been restored. The app now shows the data from that backup. ${note}`]);
+
+    const rolledBack = startup({ outcome: 'rolledBack', keptAs: 'restore-not-applied.db' });
+    await openAfterStartupRestore(rolledBack.steps);
+    expect(rolledBack.notices).toEqual([`The backup could not be used, so nothing was restored. Your data is as it was. ${note}`]);
+
+    const nothingElse = startup({ outcome: 'none', keptAs: 'restore-not-applied.db' });
+    await openAfterStartupRestore(nothingElse.steps);
+    expect(nothingElse.notices).toEqual([`A restore that was waiting was not applied. Your data is as it was. ${note}`]);
+
+    const refused = startup({ outcome: 'applied', opens: [false, true], keptAs: 'restore-not-applied.db' });
+    await openAfterStartupRestore(refused.steps);
+    expect(refused.notices[0]).toContain(`Your data is as it was. ${note}`);
   });
 
   test('a restore left unfinished long ago is not applied, and the person is told', async () => {
