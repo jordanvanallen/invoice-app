@@ -174,3 +174,33 @@ export async function assignExpenseItemType(db: Db, itemId: number, typeId: numb
   );
   if (result.rowsAffected !== 1) throw new Error('This expense type no longer exists.');
 }
+
+/**
+ * Give several expenses on locked reports a type in one step: the types the
+ * app suggests from their descriptions, once the person agrees to them.
+ * All or nothing. An expense is only changed while it still has no type, so a
+ * choice made by hand is never overwritten, and only by a type it may take
+ * (see `assignExpenseItemType`): one in use, and from its own section when its
+ * report froze sections. Resolves to how many expenses were given a type.
+ */
+export async function assignExpenseItemTypes(
+  db: Db,
+  choices: ReadonlyArray<{ itemId: number; typeId: number }>,
+): Promise<number> {
+  if (choices.length === 0) return 0;
+  const results = await executeStatementsAtomically(db, choices.map(({ itemId, typeId }) => ({
+    sql: `UPDATE expense_items
+             SET type_id = ?, category = (SELECT category FROM expense_types WHERE id = ?)
+           WHERE id = ? AND type_id IS NULL
+             AND EXISTS (SELECT 1 FROM expense_reports er
+                          WHERE er.id = expense_items.expense_report_id AND er.status <> 'draft')
+             AND EXISTS (SELECT 1 FROM expense_types et
+                          WHERE et.id = ? AND et.active = 1
+                            AND (et.category = expense_items.category
+                                 OR NOT EXISTS (SELECT 1 FROM expense_reports er
+                                                 WHERE er.id = expense_items.expense_report_id
+                                                   AND instr(COALESCE(er.snapshot_json, ''), '"snapshotVersion":2') > 0)))`,
+    params: [typeId, typeId, itemId, typeId],
+  })));
+  return results.reduce((count, result) => count + result.rowsAffected, 0);
+}

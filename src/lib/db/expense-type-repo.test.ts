@@ -4,6 +4,7 @@ import { runMigrations } from './migrate';
 import {
   addExpenseType,
   assignExpenseItemType,
+  assignExpenseItemTypes,
   deleteExpenseTypeIfUnused,
   listExpenseTypes,
   renameExpenseType,
@@ -313,5 +314,44 @@ describe('giving a locked expense a type', () => {
     await expect(assignExpenseItemType(db, 9_999, fuel)).rejects.toThrow('This expense no longer exists.');
     const { itemId } = await sectionedItem(db);
     await expect(assignExpenseItemType(db, itemId, 9_999)).rejects.toThrow('This expense type no longer exists.');
+  });
+
+  test('several expenses are given their types at once, and only where each may take it', async () => {
+    const db = await freshDb();
+    const legacyItem = await legacyReport(db);
+    const { reportId, itemId: sectioned } = await sectionedItem(db);
+    const draftId = await draftWith(db, [item()]);
+    const [{ id: draftItem }] = await db.select<{ id: number }>(
+      'SELECT id FROM expense_items WHERE expense_report_id = ?',
+      [draftId],
+    );
+    const fuel = await typeId(db, 'vehicle', 'Fuel');
+    const office = await typeId(db, 'general', 'Office supplies');
+    const before = JSON.stringify(await reprintExpenseSnapshot(db, reportId));
+
+    // The older row takes Fuel and moves to Vehicle; the sectioned Vehicle row refuses a General
+    // type; a draft row, a missing row and a missing type are passed over.
+    await expect(assignExpenseItemTypes(db, [
+      { itemId: legacyItem, typeId: fuel },
+      { itemId: sectioned, typeId: office },
+      { itemId: draftItem, typeId: fuel },
+      { itemId: 9_999, typeId: fuel },
+      { itemId: sectioned, typeId: 9_999 },
+    ])).resolves.toBe(1);
+
+    const rows = await db.select<{ id: number; type_id: number | null; category: string }>(
+      'SELECT id, type_id, category FROM expense_items ORDER BY id',
+    );
+    expect(rows.find((row) => row.id === legacyItem)).toMatchObject({ type_id: fuel, category: 'vehicle' });
+    expect(rows.find((row) => row.id === sectioned)).toMatchObject({ type_id: null, category: 'vehicle' });
+    expect(rows.find((row) => row.id === draftItem)).toMatchObject({ type_id: null });
+    expect(JSON.stringify(await reprintExpenseSnapshot(db, reportId))).toBe(before);
+    expect(await reprintExpenseSnapshot(db, 50)).toEqual(legacy);
+
+    // A type already chosen is never replaced, nor is a type no longer in use handed out.
+    await expect(assignExpenseItemTypes(db, [{ itemId: legacyItem, typeId: office }])).resolves.toBe(0);
+    await db.execute('UPDATE expense_types SET active = 0 WHERE id = ?', [fuel]);
+    await expect(assignExpenseItemTypes(db, [{ itemId: sectioned, typeId: fuel }])).resolves.toBe(0);
+    await expect(assignExpenseItemTypes(db, [])).resolves.toBe(0);
   });
 });

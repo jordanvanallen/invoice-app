@@ -162,6 +162,8 @@ Open **Lists → Expense Types** to manage the types offered on expense rows. Th
 
 **Expenses on reports you locked before types existed** have no type. To sort them, open **Lists → Expense Types** and click **Give their expenses a type** (Expense History and the Year‑End Report link to the same page when any expense has no type). Pick a type for each expense; it is saved as soon as you choose. This only changes how summaries group the expense. The locked report, and its PDF, stay exactly as they were saved.
 
+Where a description names a type (“Fuel”, “4 winter tires”, “Parking”), the app marks that expense **Suggested: …** and offers one button, **Use the suggested types**, to give all of those their type at once. They stay on the page afterwards, so you can look them over and change any that is not right. Expenses whose description fits no type, or could mean two, are left for you to choose.
+
 For a report locked before the Vehicle and General/Admin sections existed, the type you choose also decides which section the expense is counted in. Until then, summaries show it under **Older expenses, not sorted yet**.
 
 ### Expense breakdown and summary

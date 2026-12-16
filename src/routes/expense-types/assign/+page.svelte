@@ -2,8 +2,9 @@
   import { onMount } from 'svelte';
   import { getDb } from '$lib/db';
   import { expenseSummaryForRange } from '$lib/db/expense-repo';
-  import { assignExpenseItemType, listExpenseTypes } from '$lib/db/expense-type-repo';
+  import { assignExpenseItemType, assignExpenseItemTypes, listExpenseTypes } from '$lib/db/expense-type-repo';
   import { EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABELS } from '$lib/expense/category';
+  import { suggestExpenseType } from '$lib/expense/suggestType';
   import type { ExpenseSummaryItemRow, ExpenseType } from '$lib/expense/types';
   import { formatDollars } from '$lib/money';
   import { errorMessage } from '$lib/ui/errorMessage';
@@ -20,7 +21,10 @@
   /** Rows changed on this visit stay listed, so a row never vanishes under the pointer. */
   let touched = $state<number[]>([]);
   let savingItem = $state<number | null>(null);
+  /** While the suggested types are being saved, all at once. */
+  let savingSuggested = $state(false);
   let actionError = $state('');
+  let doneNote = $state('');
 
   const untypedCount = $derived(items.filter((item) => item.typeId === null).length);
   const visible = $derived(showAll
@@ -54,11 +58,47 @@
     return types.filter((type) => type.category === category && (type.active || type.id === item.typeId));
   }
 
+  /**
+   * For each expense with no type yet, the type its description names ("Fuel", "4 winter tires"),
+   * among the types it may take and that are in use. Nothing where the description names none,
+   * or could mean two.
+   */
+  const suggestions = $derived(new Map(items.flatMap((item) => {
+    if (item.typeId !== null) return [];
+    const allowed = EXPENSE_CATEGORIES.flatMap((category) => choices(item, category)).filter((type) => type.active);
+    const type = suggestExpenseType(item.description, allowed);
+    return type ? [[item.itemId, type] as const] : [];
+  })));
+
+  async function useSuggestions(): Promise<void> {
+    if (suggestions.size === 0 || savingSuggested || savingItem !== null) return;
+    const chosen = Array.from(suggestions, ([itemId, type]) => ({ itemId, typeId: type.id }));
+    savingSuggested = true;
+    actionError = '';
+    doneNote = '';
+    // They stay listed, each with its new type, so that any of them can be looked over and changed.
+    touched = [...new Set([...touched, ...chosen.map((choice) => choice.itemId)])];
+    try {
+      const count = await assignExpenseItemTypes(await getDb(), chosen);
+      doneNote = `${count} ${count === 1 ? 'expense was' : 'expenses were'} given a type. They are still listed below: change any that is not right.`;
+    } catch (error) {
+      actionError = `Couldn't save the suggested types: ${errorMessage(error)}`;
+    }
+    try {
+      await load();
+    } catch (error) {
+      actionError = `Couldn't refresh the list: ${errorMessage(error)}`;
+    } finally {
+      savingSuggested = false;
+    }
+  }
+
   async function assign(item: ExpenseSummaryItemRow, event: Event): Promise<void> {
     const select = event.currentTarget as HTMLSelectElement;
     const typeId = select.value === '' ? null : Number(select.value);
     savingItem = item.itemId;
     actionError = '';
+    doneNote = '';
     if (!touched.includes(item.itemId)) touched = [...touched, item.itemId];
     try {
       await assignExpenseItemType(await getDb(), item.itemId, typeId);
@@ -115,6 +155,23 @@
     </div>
   </div>
 
+  <!-- Always on the page, so that what is put into it is read out. -->
+  <p class="done" role="status">{doneNote}</p>
+
+  {#if suggestions.size > 0}
+    <div class="suggested-bar">
+      <p>
+        <b>{suggestions.size}</b> of them {suggestions.size === 1 ? 'names' : 'name'} a type in
+        {suggestions.size === 1 ? 'its' : 'their'} description. Each is marked “Suggested” below.
+      </p>
+      <button type="button" class="use" disabled={savingSuggested || savingItem !== null} onclick={useSuggestions}>
+        {savingSuggested
+          ? 'Saving…'
+          : suggestions.size === 1 ? 'Use the suggested type' : `Use the ${suggestions.size} suggested types`}
+      </button>
+    </div>
+  {/if}
+
   {#if visible.length === 0}
     <p class="history-status">Nothing left to sort. Choose “All expenses” to change a type.</p>
   {:else}
@@ -127,13 +184,16 @@
               {item.itemDate ? formatIsoDate(item.itemDate) : 'No date'} · report #{item.reportNumber} ·
               {item.section ? EXPENSE_CATEGORY_LABELS[item.section] : 'Older report, section not set'}
             </span>
+            {#if suggestions.has(item.itemId)}
+              <span class="suggested">Suggested: {suggestions.get(item.itemId)?.name}</span>
+            {/if}
           </div>
           <span class="amount tnum">{formatDollars(item.amountCents)}</span>
           <select
             aria-label={`Type for ${item.description || 'this expense'}, report ${item.reportNumber}`}
             class:empty={item.typeId === null}
             value={item.typeId === null ? '' : String(item.typeId)}
-            disabled={savingItem !== null}
+            disabled={savingItem !== null || savingSuggested}
             onchange={(event) => assign(item, event)}
           >
             <option value="">No type</option>
@@ -165,6 +225,14 @@
   .what { display: flex; flex-direction: column; min-width: 0; }
   .description { font-weight: 600; overflow-wrap: anywhere; }
   .meta { color: var(--text-secondary); font-size: var(--fs-sm); }
+  .suggested { color: var(--accent-strong); font-size: var(--fs-sm); font-weight: 600; overflow-wrap: anywhere; }
+  .done { margin: 0; color: var(--text-primary); font-weight: 600; }
+  .done:not(:empty) { margin-bottom: var(--sp-4); }
+  .suggested-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap; margin-bottom: var(--sp-4); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg-surface); }
+  .suggested-bar p { margin: 0; min-width: 0; flex: 1 1 280px; }
+  .use { min-height: var(--target); padding: 0 var(--sp-4); border: 0; border-radius: var(--r-sm); background: var(--accent-fill); color: var(--on-accent); font-weight: 700; cursor: pointer; }
+  .use:hover:not(:disabled) { background: var(--accent-fill-hover); }
+  .use:disabled { opacity: .6; cursor: default; }
   .amount { text-align: right; white-space: nowrap; font-weight: 700; }
   select { width: 100%; min-height: var(--target); padding: 0 var(--sp-3); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--bg-surface); }
   select.empty { border-color: var(--amber-600); border-left-width: 3px; }
