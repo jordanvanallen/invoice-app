@@ -1,22 +1,23 @@
-//! Printing a report through the system's PDF viewer.
+//! Printing a report from the PDF the app generates.
 //!
 //! The Mac webview's own print does not repeat a table's column headings on
 //! the pages a long table continues onto. The PDF the app generates does, so
-//! on a Mac Print writes that PDF to a temporary folder and opens it in the
-//! PDF viewer (Preview, unless the person chose another), to be printed there.
+//! on a Mac Print writes that PDF to a temporary folder and shows the Mac's
+//! print dialog for it, on the app's own window (see `print_dialog.rs`).
+//! Elsewhere the PDF is opened in the PDF viewer, to be printed from there.
 //!
-//! Every printout gets a folder of its own, so the viewer always opens the
+//! Every printout gets a folder of its own, so that a viewer always opens the
 //! report just asked for and never a window it already had on an older one,
-//! while the window title stays the plain file name.
+//! while the window (and the print job) keeps the plain file name.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::ipc::{InvokeBody, Request};
-use tauri::AppHandle;
+use tauri::{AppHandle, WebviewWindow};
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_opener::OpenerExt;
 
 /// Under the system's temporary folder.
@@ -162,35 +163,65 @@ fn write_for_printing(
     Ok(path)
 }
 
-/// Run a program that opens a file and say whether it succeeded.
-fn run_and_check(command: &mut Command) -> Result<(), String> {
-    let output = command
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| error.to_string())?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    Err(if said.is_empty() {
-        format!("The PDF viewer could not be opened ({})", output.status)
-    } else {
-        said
-    })
+/// What the web view is told when the Mac's print dialog was shown for the report.
+#[cfg(target_os = "macos")]
+const AS_DIALOG: &str = "dialog";
+/// ...and when the report was opened in the PDF viewer instead.
+#[cfg(not(target_os = "macos"))]
+const IN_VIEWER: &str = "viewer";
+
+/// How long the print dialog is waited for before the web view is told it did not open.
+#[cfg(target_os = "macos")]
+const DIALOG_WAIT: Duration = Duration::from_secs(30);
+
+/// The name of the print job: the file's name without `.pdf`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn job_title(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
-/// Open the PDF in the default PDF viewer.
+/// Show the Mac's print dialog for the PDF, on the app's window.
 ///
-/// On a Mac this runs `open` itself and reads its result: `open` reports when
-/// no application can open the file, which the opener plugin does not wait to
-/// hear, and the caller must know in order to print another way instead.
-fn open_in_viewer(app: &AppHandle, path: &Path) -> Result<(), String> {
-    if cfg!(target_os = "macos") {
-        return run_and_check(Command::new("/usr/bin/open").arg(path));
-    }
+/// The dialog belongs to the main thread; this waits there only until it is
+/// up (or could not be put up, which the caller must know in order to print
+/// another way instead).
+#[cfg(target_os = "macos")]
+fn send_to_print(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    path: &Path,
+) -> Result<&'static str, String> {
+    // (The window's address as a number: a pointer may not be handed to another thread, and
+    // the app's one window is there for as long as the app is.)
+    let ns_window = window.ns_window().map_err(|error| error.to_string())? as usize;
+    let (say, hear) = std::sync::mpsc::channel();
+    let (path, title) = (path.to_path_buf(), job_title(path));
+    app.run_on_main_thread(move || {
+        // SAFETY: `ns_window` is the address of this app's window, which is never closed
+        // while the app runs.
+        let shown =
+            unsafe { crate::print_dialog::show(ns_window as *mut std::ffi::c_void, &path, &title) };
+        let _ = say.send(shown);
+    })
+    .map_err(|error| error.to_string())?;
+    hear.recv_timeout(DIALOG_WAIT)
+        .map_err(|_| "The print dialog did not open".to_string())??;
+    Ok(AS_DIALOG)
+}
+
+/// Open the PDF in the default PDF viewer, to be printed from there.
+#[cfg(not(target_os = "macos"))]
+fn send_to_print(
+    app: &AppHandle,
+    _window: &WebviewWindow,
+    path: &Path,
+) -> Result<&'static str, String> {
     app.opener()
         .open_path(path.to_string_lossy().into_owned(), None::<String>)
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+    Ok(IN_VIEWER)
 }
 
 /// The PDF out of a request's body. It normally arrives as the bytes
@@ -209,10 +240,16 @@ fn pdf_bytes(body: &InvokeBody) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Write a report's PDF to a temporary folder and open it in the PDF viewer.
-/// The request's body is the PDF and its `file-name` header the name to give it.
+/// Write a report's PDF to a temporary folder and send it to be printed: on a
+/// Mac through the print dialog, elsewhere by opening it in the PDF viewer.
+/// The request's body is the PDF and its `file-name` header the name to give
+/// it. The answer says which of the two was done (`"dialog"` or `"viewer"`).
 #[tauri::command]
-pub async fn open_pdf_for_printing(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+pub async fn open_pdf_for_printing(
+    app: AppHandle,
+    window: WebviewWindow,
+    request: Request<'_>,
+) -> Result<&'static str, String> {
     let file_name = request
         .headers()
         .get(NAME_HEADER)
@@ -227,7 +264,7 @@ pub async fn open_pdf_for_printing(app: AppHandle, request: Request<'_>) -> Resu
             &bytes,
             SystemTime::now(),
         )?;
-        open_in_viewer(&app, &path)
+        send_to_print(&app, &window, &path)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -411,15 +448,18 @@ mod tests {
         assert_eq!(fs::read_to_string(folder.root()).unwrap(), "not a folder");
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_viewer_that_could_not_be_opened_is_reported() {
-        assert!(run_and_check(&mut Command::new("true")).is_ok());
-        assert!(run_and_check(&mut Command::new("false")).is_err());
-        let said =
-            run_and_check(Command::new("sh").args(["-c", "echo no application >&2; exit 1"]));
-        assert_eq!(said.unwrap_err(), "no application");
-        assert!(run_and_check(&mut Command::new("/no/such/program")).is_err());
+    fn the_print_job_is_named_after_the_file_without_its_ending() {
+        assert_eq!(
+            job_title(Path::new(
+                "/tmp/Invoice Maker Print/17-0/Year-End-Report-2026.pdf"
+            )),
+            "Year-End-Report-2026"
+        );
+        assert_eq!(
+            job_title(Path::new("Expense summary 2026.pdf")),
+            "Expense summary 2026"
+        );
     }
 
     #[test]

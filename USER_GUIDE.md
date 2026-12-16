@@ -172,7 +172,7 @@ For a report locked before the Vehicle and General/Admin sections existed, the t
 - **Types**: each type under its section, for example Fuel and Tires under Vehicle expenses.
 - **Every expense**: each expense with its date, description, and report number, grouped under its type.
 
-**Export expense summary** (and each year’s **Export … summary**) saves a PDF at the level of detail you have chosen, and **Print** in the Breakdown box prints the same thing (so does **Command‑P** on a Mac, or **Ctrl‑P** on Windows). On a Mac the button reads **Open PDF to print**: the printout opens as a PDF in Preview (or whichever app opens your PDFs), and you choose **File > Print** there.
+**Export expense summary** (and each year’s **Export … summary**) saves a PDF at the level of detail you have chosen, and **Print** in the Breakdown box prints the same thing (so does **Command‑P** on a Mac, or **Ctrl‑P** on Windows). On a Mac, **Print** opens the Mac’s print dialog with the summary in it, set out as in the exported PDF.
 
 ### Create a car mileage report
 
@@ -223,7 +223,7 @@ Open **Reports → Year‑End Report** for one document to send to your accounta
 
 - **Summary only** gives a single page: invoices issued, income before tax, HST collected, total billed, expenses by section and type, and income less expenses.
 - **Full detail** adds a list of **every invoice**, **income by client**, **every expense** grouped by section and type (with its date, description, and report number), and the **kilometres** from your mileage reports. Tick or untick each part to include just what your accountant wants.
-- **Download PDF** saves it in a `year-end-reports` folder inside your PDF folder. **Print** (or **Command‑P** on a Mac, **Ctrl‑P** on Windows) prints the same report. On a Mac the button reads **Open PDF to print**: it opens the report as a PDF in Preview (or whichever app opens your PDFs), and you choose **File > Print** there (**Command‑P**) to pick a printer. It is the same document **Download PDF** saves, with numbered pages and the column headings repeated on every page of a long list. That copy is only for printing: it sits in a temporary folder and the app clears it away a day or more later, the next time you print. Use **Download PDF** for the one you file or send. If the PDF cannot be opened, or the report has text the PDF cannot show (a name in Arabic or Hebrew, say), the app opens its own print window instead.
+- **Download PDF** saves it in a `year-end-reports` folder inside your PDF folder. **Print** (or **Command‑P** on a Mac, **Ctrl‑P** on Windows) prints the same report. On a Mac, **Print** opens the Mac’s print dialog on the app’s window with the report in it: the same document **Download PDF** saves, with numbered pages and the column headings repeated on every page of a long list. Pick a printer there, or use the dialog’s **PDF** menu. If the report has text the PDF cannot show as typed (a name in Arabic or Hebrew, say, or an emoji with a skin tone), the app prints the report as it appears on screen instead.
 
 The report counts finalized invoices by their invoice date and finalized expense and mileage reports by their report date. Cancelled invoices and reports are left out. If some invoice numbers before your first in‑app invoice are not recorded, the report says so and offers a button to add them as earlier invoices.
 

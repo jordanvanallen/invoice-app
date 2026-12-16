@@ -5,6 +5,7 @@ import {
   openingAsPdfNote,
   opensPdfToPrint,
   printButtonLabel,
+  printLabel,
   printReport,
   printsViaPdf,
   type PrintRoutes,
@@ -64,10 +65,22 @@ function routes(overrides: Partial<PrintRoutes> = {}): { routes: PrintRoutes; ca
 const job = (element = paper('2026 full detail')) => ({ element, report, fileName: 'Year-End-Report-2026.pdf' });
 
 describe('printing a report', () => {
-  test('on a Mac the report opens as its PDF and the app’s own print is not used', async () => {
-    const { routes: mac, calls } = routes();
-    expect(await printReport(job(), mac)).toBe('pdf');
+  test('on a Mac the report is printed from its PDF, in the print dialog, and the app’s own print is not used', async () => {
+    const { routes: mac, calls } = routes({
+      openPdf: async (bytes, fileName) => { calls.push(`print dialog for ${fileName} (${bytes.length} bytes)`); return 'dialog'; },
+    });
+    expect(await printReport(job(), mac)).toBe('dialog');
+    expect(calls).toEqual(['pdf of 2026', 'print dialog for Year-End-Report-2026.pdf (4 bytes)']);
+  });
+
+  test('where there is no such dialog the PDF is opened in the PDF viewer', async () => {
+    const { routes: linux, calls } = routes({
+      openPdf: async (bytes, fileName) => { calls.push(`open ${fileName} (${bytes.length} bytes)`); return 'viewer'; },
+    });
+    expect(await printReport(job(), linux)).toBe('pdf');
     expect(calls).toEqual(['pdf of 2026', 'open Year-End-Report-2026.pdf (4 bytes)']);
+    // (An answer from an older build of the app's native side, which said nothing.)
+    expect(await printReport(job(), routes().routes)).toBe('pdf');
   });
 
   test('the page is told the PDF is on its way before the PDF is made', async () => {
@@ -173,10 +186,26 @@ describe('which reports print through the PDF viewer', () => {
   });
 });
 
-describe('the note shown when the report goes to the PDF viewer', () => {
-  test('names the shortcut for the computer it is on', () => {
-    expect(openingAsPdfNote(MAC)).toBe('The report opens in your PDF viewer. Choose File > Print there (Command-P).');
-    expect(openingAsPdfNote(LINUX)).toContain('(Ctrl+P)');
+describe('the note shown while the report is on its way to being printed from its PDF', () => {
+  test('on a Mac says it is being got ready: the print dialog follows on the same window', () => {
+    expect(openingAsPdfNote(MAC)).toBe('Getting the report ready to print…');
+  });
+
+  test('elsewhere says where the PDF opens and how to print it there', () => {
+    expect(openingAsPdfNote(LINUX)).toBe('The report opens in your PDF viewer. Choose File > Print there (Ctrl+P).');
+  });
+});
+
+describe('the Print button’s label', () => {
+  test('is plain Print on a Mac, where the print dialog comes up as for any Print', () => {
+    expect(printLabel(true, MAC)).toBe('Print');
+    expect(printLabel(false, MAC)).toBe('Print');
+  });
+
+  test('says so where it opens a PDF in another application', () => {
+    expect(printLabel(true, LINUX)).toBe('Open PDF to print');
+    expect(printLabel(false, LINUX)).toBe('Print');
+    expect(printLabel(false, WINDOWS)).toBe('Print');
   });
 });
 

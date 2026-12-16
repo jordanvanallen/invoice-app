@@ -118,15 +118,18 @@
         element: paper,
         report,
         fileName: `Year-End-Report-${input.year}.pdf`,
-        // Said before the viewer takes over the screen, while this window is still in front.
+        // Said before the PDF is made, which for a long report takes a moment.
         openingAsPdf: () => { printNote = openingAsPdfNote(navigator.userAgent); },
-        // It is printed from the app after all: there is no PDF window to point to.
+        // It is printed from the app after all, in the app's own print window.
         notOpeningAsPdf: () => { printNote = ''; },
       });
+      // The Mac's print dialog is up, on this window: nothing more to say.
+      if (printedAs === 'dialog') printNote = '';
     } catch (error) {
       printNote = '';
       actionError = `Couldn't open the print window: ${errorMessage(error)}`;
     } finally {
+      // (A PDF handed to another application takes a moment to come forward.)
       if (printedAs === 'pdf') setTimeout(() => { printing = false; }, PDF_REPEAT_GUARD_MS);
       else printing = false;
     }

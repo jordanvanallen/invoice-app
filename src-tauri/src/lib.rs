@@ -2,6 +2,8 @@
 mod backup;
 mod database;
 mod print;
+#[cfg(target_os = "macos")]
+mod print_dialog;
 mod restore;
 
 #[tauri::command]

@@ -3,8 +3,13 @@ import { pdfFontCovers } from '../pdf/fontCoverage';
 import type { ReportDoc } from '../report/reportDoc';
 import { isWebKitEngine, printElement } from './printReport';
 
-/** How a report reached the printer: as a PDF in the PDF viewer, or straight from the app. */
-export type PrintedAs = 'pdf' | 'webview';
+/**
+ * How a report reached the printer:
+ * - `dialog`: its PDF in the Mac's print dialog, on the app's own window;
+ * - `pdf`: its PDF opened in the PDF viewer, to be printed from there;
+ * - `webview`: straight from the app, as the page shows it.
+ */
+export type PrintedAs = 'dialog' | 'pdf' | 'webview';
 
 export interface PrintJob {
   /** The report on screen, printed as it is when the PDF route is not used. */
@@ -14,12 +19,13 @@ export interface PrintJob {
   /** The PDF's file name, shown as the viewer's window title. */
   fileName: string;
   /**
-   * Called at once, before anything is awaited, when the report is going to the
-   * PDF viewer: the moment to say so, while the app still has the person's attention.
+   * Called at once, before anything is awaited, when the report is going to be
+   * printed from its PDF: the moment to say so (see `openingAsPdfNote`), while
+   * the app still has the person's attention.
    */
   openingAsPdf?: () => void;
   /**
-   * Called when the PDF could not be made or opened after all, before the app's
+   * Called when the PDF could not be made or shown after all, before the app's
    * own print window (which holds the page until it is closed) takes over.
    */
   notOpeningAsPdf?: () => void;
@@ -31,8 +37,12 @@ export interface PrintRoutes {
   /** A copy of the report on screen as it is right now. */
   snapshot(element: HTMLElement): HTMLElement;
   pdfBytes(report: ReportDoc): Promise<Uint8Array>;
-  /** Write the PDF somewhere temporary and open it in the system's PDF viewer. */
-  openPdf(bytes: Uint8Array, fileName: string): Promise<void>;
+  /**
+   * Send the PDF to be printed, and say how it went: `dialog` when the Mac's
+   * print dialog was shown for it, anything else when it was opened in the
+   * system's PDF viewer.
+   */
+  openPdf(bytes: Uint8Array, fileName: string): Promise<unknown>;
   printElement(element: HTMLElement): Promise<void>;
   /** Resolves once what the page has just changed is on screen. */
   painted(): Promise<void>;
@@ -41,7 +51,8 @@ export interface PrintRoutes {
 /**
  * The Mac app (and the Linux build, which shares its engine). Its webview does
  * not repeat a table's column headings on the pages a long table continues
- * onto; the generated PDF does. The Windows webview repeats them itself.
+ * onto; the generated PDF does, so that is what is printed. The Windows
+ * webview repeats them itself.
  *
  * Not for a report with text the PDF's fonts cannot draw (Arabic, Hebrew,
  * Thai and so on; Chinese, Japanese, Korean and emoji they can): the app's
@@ -85,10 +96,11 @@ const appRoutes: PrintRoutes = {
 };
 
 /**
- * Print a report. On a Mac it opens as a PDF in the PDF viewer, to be printed
- * from there with every page of a long table under its column headings. If
- * the PDF cannot be made or opened, the report is printed from the app
- * instead rather than not at all.
+ * Print a report. On a Mac it is printed from its PDF, with every page of a
+ * long table under its column headings: the Mac's print dialog opens on the
+ * app's window with the PDF in it. (On the Linux build the PDF is opened in
+ * the PDF viewer, to be printed from there.) If the PDF cannot be made or
+ * shown, the report is printed from the app instead rather than not at all.
  *
  * Either way what is printed is the report as it was when Print was pressed,
  * whatever the page shows by the time the PDF has been made.
@@ -105,8 +117,8 @@ export async function printReport(job: PrintJob, routes: PrintRoutes = appRoutes
   try {
     // Making a long report's PDF holds the page still for a moment: let the note show first.
     await routes.painted();
-    await routes.openPdf(await routes.pdfBytes(job.report), job.fileName);
-    return 'pdf';
+    const sent = await routes.openPdf(await routes.pdfBytes(job.report), job.fileName);
+    return sent === 'dialog' ? 'dialog' : 'pdf';
   } catch {
     // Fall through to the app's own print.
   }
@@ -117,20 +129,37 @@ export async function printReport(job: PrintJob, routes: PrintRoutes = appRoutes
   return 'webview';
 }
 
-/** What to tell the person when the report goes to the PDF viewer. True before it opens and after. */
-export function openingAsPdfNote(userAgent: string): string {
-  const shortcut = /Macintosh|Mac OS X/.test(userAgent) ? 'Command-P' : 'Ctrl+P';
-  return `The report opens in your PDF viewer. Choose File > Print there (${shortcut}).`;
+/** Whether this is the Mac app, where the print dialog is shown for the PDF. */
+function onAMac(userAgent: string): boolean {
+  return /Macintosh|Mac OS X/.test(userAgent);
 }
 
-/** Whether Print, in this app and for this report, opens the PDF viewer rather than a print window. */
+/**
+ * What to tell the person while a report is on its way to being printed from
+ * its PDF. On a Mac the print dialog follows on this window, and the page
+ * takes the note away again when it does. Elsewhere the PDF opens in another
+ * application, and the note says where to look: true before it opens and after.
+ */
+export function openingAsPdfNote(userAgent: string): string {
+  if (onAMac(userAgent)) return 'Getting the report ready to print…';
+  return 'The report opens in your PDF viewer. Choose File > Print there (Ctrl+P).';
+}
+
+/** Whether Print, in this app and for this report, is done from the report's PDF. */
 export function opensPdfToPrint(report: ReportDoc | null | undefined): boolean {
   return !!report && typeof navigator !== 'undefined' && appRoutes.viaPdf(report);
 }
 
-/** The Print button's label: it says so when what it does is open a PDF. */
+/**
+ * The Print button's label. It says so when what it does is open a PDF in
+ * another application; on a Mac the print dialog comes up as for any Print.
+ */
+export function printLabel(fromItsPdf: boolean, userAgent: string): string {
+  return fromItsPdf && !onAMac(userAgent) ? 'Open PDF to print' : 'Print';
+}
+
 export function printButtonLabel(report: ReportDoc | null | undefined): string {
-  return opensPdfToPrint(report) ? 'Open PDF to print' : 'Print';
+  return printLabel(opensPdfToPrint(report), typeof navigator === 'undefined' ? '' : navigator.userAgent);
 }
 
 /**
