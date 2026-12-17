@@ -3,6 +3,7 @@
   import { goto } from '$app/navigation';
   import ReportPaper from '$lib/components/ReportPaper.svelte';
   import { getDb } from '$lib/db';
+  import { NOTHING_UNLOCKED, unlockedWork } from '$lib/db/unlocked-repo';
   import { listYearEndYears, loadYearEndInput } from '$lib/db/year-end-repo';
   import { formatInvoiceNumberList } from '$lib/earlierInvoices';
   import { createLatestRequestGate } from '$lib/history/history';
@@ -17,6 +18,7 @@
   import { loadSettings } from '$lib/stores/settings';
   import { dismissRoutineToast, showSaveToast } from '$lib/stores/toast';
   import { toIsoDate } from '$lib/ui/date';
+  import { unlockedExpensesText, unlockedTripsText } from '$lib/unlocked';
   import { errorMessage } from '$lib/ui/errorMessage';
   import { clearPrintRoot } from '$lib/ui/printReport';
   import { PDF_REPEAT_GUARD_MS, openingAsPdfNote, printButtonLabel, printReport, type PrintedAs } from '$lib/ui/printReportDoc';
@@ -31,6 +33,8 @@
   let years = $state<number[]>([currentYear]);
   let year = $state(currentYear);
   let input = $state<YearEndInput | null>(null);
+  /** Expenses and trips on reports not locked yet. The report leaves them out, so the page says so. */
+  let unlocked = $state(NOTHING_UNLOCKED);
   let options = $state<YearEndOptions>({ ...YEAR_END_FULL_DETAIL });
   let saving = $state(false);
   let printing = $state(false);
@@ -63,14 +67,16 @@
     loadError = '';
     try {
       const [db, settings] = await Promise.all([getDb(), loadSettings()]);
-      const [nextYears, nextInput] = await Promise.all([
+      const [nextYears, nextInput, nextUnlocked] = await Promise.all([
         listYearEndYears(db, currentYear),
         loadYearEndInput(db, target, {
           preparedOn: toIsoDate(new Date()),
           businessName: settings.inspectorName || 'My business',
         }),
+        unlockedWork(db),
       ]);
       if (!requests.isCurrent(requestId)) return;
+      unlocked = nextUnlocked;
       years = nextYears.includes(target) ? nextYears : [...nextYears, target].sort((a, b) => b - a);
       input = nextInput;
       loadState = 'ready';
@@ -210,6 +216,24 @@
         {missing.length === 1 ? 'is' : 'are'} not recorded, so the income below may be incomplete.
       </span>
       <button type="button" onclick={() => goto(`/history?earlier=${input?.year}`)}>Add earlier invoices</button>
+    </div>
+  {/if}
+  {#if unlocked.expenses > 0}
+    <div class="notice warn" role="status">
+      <span>
+        Your expense report ({unlockedExpensesText(unlocked)}) is not locked yet, so it is not in this report.
+        Once locked, it counts in the year of its report date.
+      </span>
+      <button type="button" onclick={() => goto('/expenses')}>Open the expense report</button>
+    </div>
+  {/if}
+  {#if unlocked.trips > 0}
+    <div class="notice warn" role="status">
+      <span>
+        Your mileage report ({unlockedTripsText(unlocked)}) is not locked yet, so it is not in this report.
+        Once locked, it counts in the year of its report date.
+      </span>
+      <button type="button" onclick={() => goto('/mileage-reports')}>Open the mileage report</button>
     </div>
   {/if}
   {#if untypedCount > 0}

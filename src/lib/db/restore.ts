@@ -1,5 +1,6 @@
 import type { Db } from './db';
 import { MIGRATIONS } from './schema';
+import { unlockedWork, type UnlockedWork } from './unlocked-repo';
 
 /** Highest schema version this build knows how to open. */
 export const LATEST_SCHEMA_VERSION = Math.max(...MIGRATIONS.map((m) => m.version));
@@ -30,6 +31,8 @@ export interface BackupSummary {
   latestExpenseReportDate: string | null;
   mileageReportCount: number; // finalized mileage reports
   latestMileageReportDate: string | null;
+  /** Rows on an invoice or report that is not locked yet. They are in the backup too. */
+  unlocked: UnlockedWork;
 }
 
 export interface BackupCheck {
@@ -437,6 +440,7 @@ export async function validateBackup(db: Db): Promise<BackupCheck> {
   const latestMileage = hasMileageSchema
     ? await db.select<{ d: string | null }>("SELECT MAX(report_date) AS d FROM mileage_reports WHERE status = 'finalized'")
     : [{ d: null }];
+  const unlocked = await unlockedWork(db, { expenses: hasExpenseSchema, mileage: hasMileageSchema });
   return {
     ok: true,
     summary: {
@@ -447,6 +451,7 @@ export async function validateBackup(db: Db): Promise<BackupCheck> {
       latestExpenseReportDate: latestExpense[0]?.d ?? null,
       mileageReportCount: mileageCount[0]?.c ?? 0,
       latestMileageReportDate: latestMileage[0]?.d ?? null,
+      unlocked,
     },
   };
 }

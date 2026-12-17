@@ -9,11 +9,13 @@
     reprintMileageSnapshot,
     restoreMileageReport,
   } from '$lib/db/mileage-repo';
+  import { NOTHING_UNLOCKED, unlockedWork } from '$lib/db/unlocked-repo';
   import { formatKm } from '$lib/mileage/odometer';
   import type { MileageListItem } from '$lib/mileage/types';
   import { saveMileagePdf } from '$lib/pdf/generate';
   import { showSaveToast } from '$lib/stores/toast';
   import { groupMileageHistory, sumMileageHistory } from '$lib/ui/mileageHistory';
+  import { unlockedTripsText } from '$lib/unlocked';
   import '$lib/styles/history.css';
 
   type LoadState = 'loading' | 'ready' | 'error';
@@ -35,6 +37,8 @@
   const currentYearRollup = $derived(sumMileageHistory(
     finalized.filter((report) => report.reportDate.startsWith(`${currentYear}-`)),
   ));
+  /** Trips typed into a report that is not locked yet: not listed here, so the page says where they are. */
+  let unlocked = $state(NOTHING_UNLOCKED);
   const hasRecords = $derived(finalized.length > 0 || cancelled.length > 0);
 
   function isYearOpen(year: number): boolean {
@@ -47,12 +51,14 @@
 
   async function loadAll(): Promise<void> {
     const db = await getDb();
-    const [nextFinalized, nextCancelled] = await Promise.all([
+    const [nextFinalized, nextCancelled, nextUnlocked] = await Promise.all([
       listFinalizedMileageReports(db),
       listVoidedMileageReports(db),
+      unlockedWork(db),
     ]);
     finalized = nextFinalized;
     cancelled = nextCancelled;
+    unlocked = nextUnlocked;
   }
 
   async function loadPage(): Promise<void> {
@@ -174,8 +180,13 @@
   </div>
 {:else if !hasRecords}
   <div class="history-empty">
-    <p>No mileage reports yet.</p>
-    <BigButton onclick={() => goto('/mileage-reports')}>Make your first mileage report</BigButton>
+    {#if unlocked.trips > 0}
+      <p>No locked mileage reports yet. Your mileage report ({unlockedTripsText(unlocked)}) is not locked yet, so it is not listed here. It is on the New Mileage Report page.</p>
+      <BigButton onclick={() => goto('/mileage-reports')}>Open the mileage report</BigButton>
+    {:else}
+      <p>No mileage reports yet.</p>
+      <BigButton onclick={() => goto('/mileage-reports')}>Make your first mileage report</BigButton>
+    {/if}
   </div>
 {:else}
   {#if currentYearRollup.count > 0}

@@ -3,6 +3,7 @@
     pickBackupFile, validateBackupFile, commitRestore, SafetyCopyError, RestoreWaitingError, type CheckedBackup,
   } from '$lib/stores/restore';
   import type { BackupSummary } from '$lib/db/restore';
+  import { anythingUnlocked, unlockedExpensesText, unlockedInvoiceText, unlockedTripsText } from '$lib/unlocked';
   import { errorMessage } from '$lib/ui/errorMessage';
 
   type Step = 'idle' | 'checking' | 'review' | 'no-copy' | 'error' | 'applying' | 'waiting';
@@ -75,11 +76,17 @@
         <li><span>Business</span><b>{summary.businessName}</b></li>
         <li><span>Finalized invoices</span><b>{summary.invoiceCount}</b></li>
         <li><span>Latest invoice</span><b>{summary.latestInvoiceDate ?? '—'}</b></li>
+        <li><span>Invoice rows not locked yet</span><b>{unlockedInvoiceText(summary.unlocked)}</b></li>
         <li><span>Finalized expense reports</span><b>{summary.expenseReportCount}</b></li>
         <li><span>Latest expense report</span><b>{summary.latestExpenseReportDate ?? '—'}</b></li>
+        <li><span>Expenses not locked yet</span><b>{unlockedExpensesText(summary.unlocked)}</b></li>
         <li><span>Finalized mileage reports</span><b>{summary.mileageReportCount}</b></li>
         <li><span>Latest mileage report</span><b>{summary.latestMileageReportDate ?? '—'}</b></li>
+        <li><span>Trips not locked yet</span><b>{unlockedTripsText(summary.unlocked)}</b></li>
       </ul>
+      {#if anythingUnlocked(summary.unlocked)}
+        <p class="muted">“Not locked yet” is what has been typed into an invoice or report that was never locked. It is in this backup and comes back with it, on the New Invoice, New Expense Report and New Mileage Report pages.</p>
+      {/if}
       <p class="warn">This will <b>replace everything currently in the app</b> and can't be undone. Your current data is saved first, just in case, as a file named <b>invoice-before-restore</b> with today's date and the time, in your backups folder.</p>
 
       <label class="check">

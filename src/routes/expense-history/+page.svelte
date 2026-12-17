@@ -14,6 +14,7 @@
     restoreExpenseReport,
     searchExpenses,
   } from '$lib/db/expense-repo';
+  import { NOTHING_UNLOCKED, unlockedWork } from '$lib/db/unlocked-repo';
   import { buildExpenseBreakdown, type ExpenseBreakdownLevel } from '$lib/expense/breakdown';
   import type { ExpenseListItem, ExpenseSummaryData } from '$lib/expense/types';
   import {
@@ -29,6 +30,7 @@
     type ClosedDateRange,
   } from '$lib/history/history';
   import { formatDollars } from '$lib/money';
+  import { unlockedExpensesText } from '$lib/unlocked';
   import { expenseSummaryReport } from '$lib/pdf/expenseSummaryDoc';
   import { saveExpensePdf, saveExpenseSummaryPdf } from '$lib/pdf/generate';
   import { loadSettings } from '$lib/stores/settings';
@@ -114,6 +116,8 @@
   ));
   const searchParts = $derived(partitionHistoryRows(rangedSearchRows));
   const visibleCancelled = $derived(searching ? searchParts.void : rangedCancelled);
+  /** Expenses typed into a report that is not locked yet: not listed here, so the page says where they are. */
+  let unlocked = $state(NOTHING_UNLOCKED);
   const hasSourceRecords = $derived(finalized.length > 0 || cancelled.length > 0);
   const breakdown = $derived(rangeSummary
     ? buildExpenseBreakdown(rangeSummary.items, { untyped: 'No type yet' })
@@ -148,12 +152,14 @@
 
   async function loadAll(): Promise<void> {
     const db = await getDb();
-    const [nextFinalized, nextCancelled] = await Promise.all([
+    const [nextFinalized, nextCancelled, nextUnlocked] = await Promise.all([
       listFinalizedExpenses(db),
       listVoidedExpenses(db),
+      unlockedWork(db),
     ]);
     finalized = nextFinalized;
     cancelled = nextCancelled;
+    unlocked = nextUnlocked;
     summaryRevision += 1;
     const nextOpenYears: Record<number, boolean> = {};
     for (const group of groupHistoryRows(nextFinalized, (report) => report.reportDate)) {
@@ -441,8 +447,13 @@
   </div>
 {:else if !hasSourceRecords}
   <div class="history-empty">
-    <p>No expense reports yet.</p>
-    <BigButton onclick={() => goto('/expenses')}>Make your first expense report</BigButton>
+    {#if unlocked.expenses > 0}
+      <p>No locked expense reports yet. Your expense report ({unlockedExpensesText(unlocked)}) is not locked yet, so it is not listed here. It is on the New Expense Report page.</p>
+      <BigButton onclick={() => goto('/expenses')}>Open the expense report</BigButton>
+    {:else}
+      <p>No expense reports yet.</p>
+      <BigButton onclick={() => goto('/expenses')}>Make your first expense report</BigButton>
+    {/if}
   </div>
 {:else}
   {#if currentYearRollup.count > 0}
