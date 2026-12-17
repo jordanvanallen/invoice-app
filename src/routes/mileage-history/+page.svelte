@@ -9,7 +9,7 @@
     reprintMileageSnapshot,
     restoreMileageReport,
   } from '$lib/db/mileage-repo';
-  import { NOTHING_UNLOCKED, unlockedWork } from '$lib/db/unlocked-repo';
+  import { NOTHING_UNLOCKED, unlockedWorkForNote } from '$lib/db/unlocked-repo';
   import { formatKm } from '$lib/mileage/odometer';
   import type { MileageListItem } from '$lib/mileage/types';
   import { saveMileagePdf } from '$lib/pdf/generate';
@@ -54,7 +54,7 @@
     const [nextFinalized, nextCancelled, nextUnlocked] = await Promise.all([
       listFinalizedMileageReports(db),
       listVoidedMileageReports(db),
-      unlockedWork(db),
+      unlockedWorkForNote(db),
     ]);
     finalized = nextFinalized;
     cancelled = nextCancelled;
@@ -171,6 +171,13 @@
   </li>
 {/snippet}
 
+{#snippet notLockedYet()}
+  <div class="history-empty not-locked-yet">
+    <p>No locked mileage reports yet. Your mileage report ({unlockedTripsText(unlocked)}) is not locked yet, so it is not listed here. It is on the New Mileage Report page.</p>
+    <BigButton onclick={() => goto('/mileage-reports')}>Open the mileage report</BigButton>
+  </div>
+{/snippet}
+
 {#if loadState === 'loading'}
   <p class="history-status" role="status">Loading mileage history…</p>
 {:else if loadState === 'error'}
@@ -179,16 +186,18 @@
     <button class="history-export" onclick={loadPage}>Retry</button>
   </div>
 {:else if !hasRecords}
-  <div class="history-empty">
-    {#if unlocked.trips > 0}
-      <p>No locked mileage reports yet. Your mileage report ({unlockedTripsText(unlocked)}) is not locked yet, so it is not listed here. It is on the New Mileage Report page.</p>
-      <BigButton onclick={() => goto('/mileage-reports')}>Open the mileage report</BigButton>
-    {:else}
+  {#if unlocked.trips > 0}
+    {@render notLockedYet()}
+  {:else}
+    <div class="history-empty">
       <p>No mileage reports yet.</p>
       <BigButton onclick={() => goto('/mileage-reports')}>Make your first mileage report</BigButton>
-    {/if}
-  </div>
+    </div>
+  {/if}
 {:else}
+  {#if finalized.length === 0 && unlocked.trips > 0}
+    {@render notLockedYet()}
+  {/if}
   {#if currentYearRollup.count > 0}
     <div class="history-current-summary">
       <strong>In {currentYear}</strong>

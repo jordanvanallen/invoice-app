@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import ReportPaper from '$lib/components/ReportPaper.svelte';
   import { getDb } from '$lib/db';
-  import { NOTHING_UNLOCKED, unlockedWork } from '$lib/db/unlocked-repo';
+  import { NOTHING_UNLOCKED, unlockedWorkForNote } from '$lib/db/unlocked-repo';
   import { listYearEndYears, loadYearEndInput } from '$lib/db/year-end-repo';
   import { formatInvoiceNumberList } from '$lib/earlierInvoices';
   import { createLatestRequestGate } from '$lib/history/history';
@@ -73,7 +73,7 @@
           preparedOn: toIsoDate(new Date()),
           businessName: settings.inspectorName || 'My business',
         }),
-        unlockedWork(db),
+        unlockedWorkForNote(db),
       ]);
       if (!requests.isCurrent(requestId)) return;
       unlocked = nextUnlocked;

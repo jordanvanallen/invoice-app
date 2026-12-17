@@ -33,6 +33,7 @@
 
 .history-status { color: var(--text-secondary); }
 .history-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-4); color: var(--text-secondary); }
+.history-empty.not-locked-yet { margin-bottom: var(--sp-5, 20px); }
 
 .history-current-summary {
   display: flex;

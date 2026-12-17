@@ -3,7 +3,7 @@ import { createSqlJsDb } from './sqljs-adapter';
 import { runMigrations } from './migrate';
 import { validateBackup } from './restore';
 import { MIGRATIONS } from './schema';
-import { NOTHING_UNLOCKED, unlockedWork } from './unlocked-repo';
+import { NOTHING_UNLOCKED, unlockedWork, unlockedWorkForNote } from './unlocked-repo';
 import {
   anythingUnlocked, unlockedExpensesText, unlockedInvoiceText, unlockedTripsText,
 } from '../unlocked';
@@ -90,14 +90,95 @@ describe('work on documents that are not locked yet', () => {
     });
   });
 
-  test.each([2, 3, 4, 5, 6, 7])('a version-%i backup is still summarised', async (version) => {
+  test('counts the report its page opens, the newest, and not an older one left behind it', async () => {
+    const db = await neverLocked();
+    await db.execute(
+      "INSERT INTO expense_reports (id, year, status, report_date) VALUES (2, 2026, 'draft', '2026-12-16')",
+    );
+    await db.execute(
+      "INSERT INTO expense_items (expense_report_id, position, category, date, description, amount_cents) VALUES (2, 0, 'general', '2026-12-16', 'Stamps', 250)",
+    );
+    await db.execute(
+      "INSERT INTO mileage_reports (id, year, status, report_date) VALUES (2, 2026, 'draft', '2026-12-16')",
+    );
+    const work = await unlockedWork(db);
+    expect(work.expenses).toBe(1);
+    expect(work.expenseCents).toBe(250);
+    expect(work.trips).toBe(0);
+  });
+
+  test('an expense that only has its type chosen, and an invoice row that only has mileage, are work', async () => {
+    const db = await freshDb();
+    await db.execute(
+      "INSERT INTO expense_reports (id, year, status, report_date) VALUES (1, 2026, 'draft', '2026-12-16')",
+    );
+    const [type] = await db.select<{ id: number }>("SELECT id FROM expense_types WHERE category = 'vehicle' LIMIT 1");
+    await db.execute(
+      "INSERT INTO expense_items (expense_report_id, position, category, date, description, amount_cents, type_id) VALUES (1, 0, 'vehicle', '2026-12-16', '', 0, ?)",
+      [type.id],
+    );
+    await db.execute(
+      "INSERT INTO invoices (id, year, status, issue_date) VALUES (1, 2026, 'draft', '2026-12-16')",
+    );
+    await db.execute(
+      "INSERT INTO line_items (invoice_id, type, position, mileage_cents, fee_cents) VALUES (1, 'completed', 0, 1200, 3800)",
+    );
+    const work = await unlockedWork(db);
+    expect(work.expenses).toBe(1);
+    expect(work.invoiceRows).toBe(1);
+  });
+
+  test('a count that cannot be read never stops a backup being restored, or a page being shown', async () => {
+    const db = await neverLocked();
+    const failing = {
+      ...db,
+      select: async (sql: string, params?: unknown[]) => {
+        if (/FROM line_items li/.test(sql)) throw new Error('no such column: li.vin8');
+        return db.select(sql, params);
+      },
+    } as typeof db;
+    const check = await validateBackup(failing);
+    expect(check.ok).toBe(true);
+    expect(check.summary?.expenseReportCount).toBe(0);
+    expect(check.summary?.unlocked).toBeNull();
+    expect(await unlockedWorkForNote(failing)).toEqual(NOTHING_UNLOCKED);
+    await expect(unlockedWork(failing)).rejects.toThrow(/vin8/);
+  });
+
+  test.each([1, 2, 3, 4, 5, 6, 7])('a version-%i backup says what was not locked in it', async (version) => {
     const db = await createSqlJsDb();
     for (const migration of MIGRATIONS.filter((entry) => entry.version <= version)) {
       for (const statement of migration.statements) await db.execute(statement);
       await db.execute(`PRAGMA user_version = ${migration.version}`);
     }
+    await db.execute("INSERT INTO invoices (id, year, status, issue_date) VALUES (1, 2026, 'draft', '2026-12-16')");
+    await db.execute(
+      "INSERT INTO line_items (invoice_id, type, position, inspection_number, fee_cents) VALUES (1, 'completed', 0, 'A-1', 3800)",
+    );
+    if (version >= 4) {
+      await db.execute(
+        "INSERT INTO expense_reports (id, year, status, report_date) VALUES (1, 2026, 'draft', '2026-12-16')",
+      );
+      await db.execute(
+        "INSERT INTO expense_items (expense_report_id, position, date, description, amount_cents) VALUES (1, 0, '2026-12-01', 'Fuel', 4500), (1, 1, '2026-12-02', 'Paper', 500)",
+      );
+    }
+    if (version >= 7) {
+      await db.execute(
+        "INSERT INTO mileage_reports (id, year, status, report_date) VALUES (1, 2026, 'draft', '2026-12-16')",
+      );
+      await db.execute(
+        "INSERT INTO mileage_trips (mileage_report_id, position, date, from_place, start_odometer_km, end_odometer_km) VALUES (1, 0, '2026-12-01', 'Home', 100, 150)",
+      );
+    }
     const check = await validateBackup(db);
     expect(check.ok).toBe(true);
-    expect(check.summary?.unlocked).toEqual(NOTHING_UNLOCKED);
+    expect(check.summary?.unlocked).toEqual({
+      invoiceRows: 1,
+      expenses: version >= 4 ? 2 : 0,
+      expenseCents: version >= 4 ? 5000 : 0,
+      trips: version >= 7 ? 1 : 0,
+      tripKm: version >= 7 ? 50 : 0,
+    });
   });
 });

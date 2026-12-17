@@ -76,16 +76,16 @@
         <li><span>Business</span><b>{summary.businessName}</b></li>
         <li><span>Finalized invoices</span><b>{summary.invoiceCount}</b></li>
         <li><span>Latest invoice</span><b>{summary.latestInvoiceDate ?? '—'}</b></li>
-        <li><span>Invoice rows not locked yet</span><b>{unlockedInvoiceText(summary.unlocked)}</b></li>
+        {#if summary.unlocked}<li><span>Invoice rows not locked yet</span><b>{unlockedInvoiceText(summary.unlocked)}</b></li>{/if}
         <li><span>Finalized expense reports</span><b>{summary.expenseReportCount}</b></li>
         <li><span>Latest expense report</span><b>{summary.latestExpenseReportDate ?? '—'}</b></li>
-        <li><span>Expenses not locked yet</span><b>{unlockedExpensesText(summary.unlocked)}</b></li>
+        {#if summary.unlocked}<li><span>Expenses not locked yet</span><b>{unlockedExpensesText(summary.unlocked)}</b></li>{/if}
         <li><span>Finalized mileage reports</span><b>{summary.mileageReportCount}</b></li>
         <li><span>Latest mileage report</span><b>{summary.latestMileageReportDate ?? '—'}</b></li>
-        <li><span>Trips not locked yet</span><b>{unlockedTripsText(summary.unlocked)}</b></li>
+        {#if summary.unlocked}<li><span>Trips not locked yet</span><b>{unlockedTripsText(summary.unlocked)}</b></li>{/if}
       </ul>
-      {#if anythingUnlocked(summary.unlocked)}
-        <p class="muted">“Not locked yet” is what has been typed into an invoice or report that was never locked. It is in this backup and comes back with it, on the New Invoice, New Expense Report and New Mileage Report pages.</p>
+      {#if summary.unlocked && anythingUnlocked(summary.unlocked)}
+        <p class="muted">“Not locked yet” is what has been typed into the invoice or report that was still open and never locked. It is in this backup and comes back with it, on the New Invoice, New Expense Report and New Mileage Report pages.</p>
       {/if}
       <p class="warn">This will <b>replace everything currently in the app</b> and can't be undone. Your current data is saved first, just in case, as a file named <b>invoice-before-restore</b> with today's date and the time, in your backups folder.</p>
 

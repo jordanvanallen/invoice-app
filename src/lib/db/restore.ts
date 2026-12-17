@@ -31,8 +31,11 @@ export interface BackupSummary {
   latestExpenseReportDate: string | null;
   mileageReportCount: number; // finalized mileage reports
   latestMileageReportDate: string | null;
-  /** Rows on an invoice or report that is not locked yet. They are in the backup too. */
-  unlocked: UnlockedWork;
+  /**
+   * Rows on the invoice or report that is not locked yet. They are in the backup too.
+   * Null when they could not be counted, which never stops a backup being restored.
+   */
+  unlocked: UnlockedWork | null;
 }
 
 export interface BackupCheck {
@@ -440,7 +443,9 @@ export async function validateBackup(db: Db): Promise<BackupCheck> {
   const latestMileage = hasMileageSchema
     ? await db.select<{ d: string | null }>("SELECT MAX(report_date) AS d FROM mileage_reports WHERE status = 'finalized'")
     : [{ d: null }];
-  const unlocked = await unlockedWork(db, { expenses: hasExpenseSchema, mileage: hasMileageSchema });
+  const unlocked = await unlockedWork(db, {
+    expenses: hasExpenseSchema, mileage: hasMileageSchema, types: schemaVersion >= 8,
+  }).catch(() => null);
   return {
     ok: true,
     summary: {

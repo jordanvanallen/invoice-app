@@ -14,7 +14,7 @@
     restoreExpenseReport,
     searchExpenses,
   } from '$lib/db/expense-repo';
-  import { NOTHING_UNLOCKED, unlockedWork } from '$lib/db/unlocked-repo';
+  import { NOTHING_UNLOCKED, unlockedWorkForNote } from '$lib/db/unlocked-repo';
   import { buildExpenseBreakdown, type ExpenseBreakdownLevel } from '$lib/expense/breakdown';
   import type { ExpenseListItem, ExpenseSummaryData } from '$lib/expense/types';
   import {
@@ -155,7 +155,7 @@
     const [nextFinalized, nextCancelled, nextUnlocked] = await Promise.all([
       listFinalizedExpenses(db),
       listVoidedExpenses(db),
-      unlockedWork(db),
+      unlockedWorkForNote(db),
     ]);
     finalized = nextFinalized;
     cancelled = nextCancelled;
@@ -438,6 +438,13 @@
   </li>
 {/snippet}
 
+{#snippet notLockedYet()}
+  <div class="history-empty not-locked-yet">
+    <p>No locked expense reports yet. Your expense report ({unlockedExpensesText(unlocked)}) is not locked yet, so it is not listed here. It is on the New Expense Report page.</p>
+    <BigButton onclick={() => goto('/expenses')}>Open the expense report</BigButton>
+  </div>
+{/snippet}
+
 {#if loadState === 'loading'}
   <p class="history-status" role="status">Loading expense history…</p>
 {:else if loadState === 'error'}
@@ -446,16 +453,18 @@
     <button class="history-export" onclick={loadPage}>Retry</button>
   </div>
 {:else if !hasSourceRecords}
-  <div class="history-empty">
-    {#if unlocked.expenses > 0}
-      <p>No locked expense reports yet. Your expense report ({unlockedExpensesText(unlocked)}) is not locked yet, so it is not listed here. It is on the New Expense Report page.</p>
-      <BigButton onclick={() => goto('/expenses')}>Open the expense report</BigButton>
-    {:else}
+  {#if unlocked.expenses > 0}
+    {@render notLockedYet()}
+  {:else}
+    <div class="history-empty">
       <p>No expense reports yet.</p>
       <BigButton onclick={() => goto('/expenses')}>Make your first expense report</BigButton>
-    {/if}
-  </div>
+    </div>
+  {/if}
 {:else}
+  {#if finalized.length === 0 && unlocked.expenses > 0}
+    {@render notLockedYet()}
+  {/if}
   {#if currentYearRollup.count > 0}
     <div class="history-current-summary">
       <strong>In {currentYear}</strong>
