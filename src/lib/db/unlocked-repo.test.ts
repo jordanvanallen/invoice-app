@@ -101,10 +101,30 @@ describe('work on documents that are not locked yet', () => {
     await db.execute(
       "INSERT INTO mileage_reports (id, year, status, report_date) VALUES (2, 2026, 'draft', '2026-12-16')",
     );
+    await db.execute(
+      "INSERT INTO invoices (id, year, status, issue_date) VALUES (1, 2026, 'draft', '2026-12-01'), (2, 2026, 'draft', '2026-12-16')",
+    );
+    await db.execute(
+      `INSERT INTO line_items (invoice_id, type, position, inspection_number, fee_cents) VALUES
+         (1, 'completed', 0, 'OLD-1', 3800), (1, 'completed', 1, 'OLD-2', 3800), (2, 'completed', 0, 'NEW-1', 3800)`,
+    );
     const work = await unlockedWork(db);
     expect(work.expenses).toBe(1);
     expect(work.expenseCents).toBe(250);
     expect(work.trips).toBe(0);
+    expect(work.invoiceRows).toBe(1);
+  });
+
+  test('a field holding only spaces of any kind is blank, as it is to the editors', async () => {
+    const db = await freshDb();
+    await db.execute(
+      "INSERT INTO expense_reports (id, year, status, report_date) VALUES (1, 2026, 'draft', '2026-12-16')",
+    );
+    await db.execute(
+      "INSERT INTO expense_items (expense_report_id, position, category, date, description, amount_cents) VALUES (1, 0, 'general', '2026-12-16', ?, 0), (1, 1, 'general', '2026-12-16', ?, 0)",
+      ['\u00a0\t \u2003', '\u00a0Stamps\u00a0'],
+    );
+    expect((await unlockedWork(db)).expenses).toBe(1);
   });
 
   test('an expense that only has its type chosen, and an invoice row that only has mileage, are work', async () => {
@@ -126,6 +146,10 @@ describe('work on documents that are not locked yet', () => {
     const work = await unlockedWork(db);
     expect(work.expenses).toBe(1);
     expect(work.invoiceRows).toBe(1);
+    // The backup check counts the same in a current-version backup.
+    const check = await validateBackup(db);
+    expect(check.ok).toBe(true);
+    expect(check.summary?.unlocked).toMatchObject({ expenses: 1, invoiceRows: 1 });
   });
 
   test('a count that cannot be read never stops a backup being restored, or a page being shown', async () => {

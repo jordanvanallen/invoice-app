@@ -4,14 +4,14 @@ import { formatKm } from './mileage/odometer';
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "62 expenses, $6213.76", or "None". */
+/** "14 expenses, $826.40", or "None". */
 export function unlockedExpensesText(work: UnlockedWork): string {
   return work.expenses === 0
     ? 'None'
     : `${count(work.expenses, 'expense', 'expenses')}, ${formatDollars(work.expenseCents)}`;
 }
 
-/** "92 trips, 11,259 km", or "None". */
+/** "31 trips, 2,480 km", or "None". */
 export function unlockedTripsText(work: UnlockedWork): string {
   return work.trips === 0
     ? 'None'
