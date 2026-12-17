@@ -207,7 +207,11 @@
   <p class="history-status" role="status">Loading the {year} report…</p>
 {:else}
   {#if nothingRecorded}
-    <p class="notice">Nothing is recorded for {input.year} yet, so every figure below is zero.</p>
+    <p class="notice">
+      {unlocked.expenses > 0 || unlocked.trips > 0 || unlocked.invoiceRows > 0
+        ? `Nothing has been locked for ${input.year} yet, so every figure below is zero.`
+        : `Nothing is recorded for ${input.year} yet, so every figure below is zero.`}
+    </p>
   {/if}
   {#if missing.length > 0}
     <div class="notice warn" role="status">
